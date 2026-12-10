@@ -1,9 +1,19 @@
 <image>
 	<!-- MC-OS additions on top of Fedora KDE Plasma Desktop. -->
+	<repository type="rpm-md" alias="librewolf">
+		<source path="https://repo.librewolf.net">
+			<!-- copied here from root/ by .github/build-iso.sh -->
+			<signing key="file:///etc/pki/rpm-gpg/RPM-GPG-KEY-librewolf"/>
+		</source>
+	</repository>
 	<packages type="image" patternType="plusRecommended" profiles="KDE-Desktop-Disk,KDE-Desktop-Live">
 		<!-- Needed by the first-boot NVIDIA setup (mokutil, kmodgenca). -->
 		<package name="mokutil"/>
 		<package name="kdialog"/>
+		<!-- Browser: LibreWolf instead of Firefox -->
+		<package name="librewolf"/>
+		<ignore name="firefox"/>
+		<ignore name="firefox-langpacks"/>
 		<!-- MC-OS apps go here, one per line, e.g. <package name="steam"/> -->
 	</packages>
 </image>

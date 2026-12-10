@@ -20,9 +20,11 @@ build_plasma_setup() {
     rpmbuild -bb --define "_topdir $top" "$spec"
     mkdir -p mcos-repo
     cp "$top"/RPMS/*/plasma-setup*.rpm mcos-repo/
-    createrepo_c mcos-repo
 }
 build_plasma_setup
+
+# (mcos-repo/ also holds Audio Nodes, built before this by .github/build-audionodes.sh)
+createrepo_c mcos-repo
 # RPMs from local-rpms/ go onto the system for MC-OS Apps to install on request
 install -Dm644 -t root/usr/share/mcos/packages local-rpms/*.rpm
 # kiwi 11 dropped --color-output, which Fedora's wrapper still passes

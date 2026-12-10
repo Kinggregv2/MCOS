@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MC-OS sound settings helper
+Comment=Opens Audio Nodes together with the Sound settings
+Exec=/usr/libexec/mcos-sound-watch
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

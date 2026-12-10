@@ -53,6 +53,7 @@
 
 		<!-- Apps added -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
+		<package name="audionodes"/>  <!-- Audio Nodes, from its GitHub release (mcos-repo) -->
 
 		<!-- Media: VLC replaces the players; no paint app -->
 		<ignore name="dragon"/>

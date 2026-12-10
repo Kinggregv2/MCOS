@@ -1,0 +1,67 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: open Audio Nodes whenever KDE's Sound settings page is opened.
+#
+# The Sound page (in System Settings, or from the volume icon's "Configure…")
+# connects to the sound server as "org.kde.plasma-pa" from the systemsettings
+# program; the volume icon itself does the same from plasmashell. So: watch for
+# new sound clients, and open Audio Nodes when the Sound page's one turns up.
+
+import json
+import os
+import subprocess
+import time
+
+SETTINGS_PROGRAMS = {"systemsettings", "kcmshell6", "kcmshell5"}
+
+
+def sound_page_client(index):
+    try:
+        out = subprocess.run(["pactl", "-f", "json", "list", "clients"], capture_output=True,
+                             text=True, timeout=10).stdout
+        clients = json.loads(out)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+    for client in clients:
+        if str(client.get("index")) != index:
+            continue
+        props = client.get("properties", {})
+        return (props.get("application.id") == "org.kde.plasma-pa"
+                and props.get("application.process.binary") in SETTINGS_PROGRAMS)
+    return False
+
+
+def audio_nodes_running():
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "AudioNodes"],
+                          stdout=subprocess.DEVNULL).returncode == 0
+
+
+def open_audio_nodes():
+    if not audio_nodes_running():
+        subprocess.Popen(["audionodes"], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def watch():
+    events = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, text=True)
+    for line in events.stdout:
+        # Event 'new' on client #42
+        if line.startswith("Event 'new' on client #"):
+            index = line.rsplit("#", 1)[1].strip()
+            time.sleep(0.3)  # let the client finish introducing itself
+            if sound_page_client(index):
+                open_audio_nodes()
+    events.wait()
+
+
+def main():
+    while True:  # the sound server can restart; keep watching
+        try:
+            watch()
+        except OSError:
+            pass
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

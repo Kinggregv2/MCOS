@@ -59,13 +59,12 @@
 		<ignore name="kleopatra"/>
 		<ignore name="neochat"/>
 
-		<!-- Small extras -->
+		<!-- Small extras (KEditBookmarks stays: Konsole needs it) -->
 		<ignore name="kcalc"/>
 		<ignore name="kmahjongg"/>
 		<ignore name="kmines"/>
 		<ignore name="kpat"/>
 		<ignore name="kmouth"/>
 		<ignore name="qrca"/>
-		<ignore name="keditbookmarks"/>
 	</packages>
 </image>

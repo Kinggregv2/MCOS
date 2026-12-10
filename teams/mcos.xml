@@ -36,9 +36,10 @@
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
 		<package name="discord"/>
 
-		<!-- Media: VLC replaces these -->
+		<!-- Media: VLC replaces the players; no paint app -->
 		<ignore name="dragon"/>
 		<ignore name="elisa-player"/>
+		<ignore name="kolourpaint"/>
 
 		<!-- Internet: no browser (MC-OS will ship its own), no email/PIM -->
 		<ignore name="firefox"/>

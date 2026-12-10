@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=MC-OS
+Description=MC-OS start and unlock screen
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/mcos
+ScriptFile=/usr/share/plymouth/themes/mcos/mcos.script

@@ -11,9 +11,9 @@ build_plasma_setup() {
     dnf download --source --destdir=/tmp/srpm plasma-setup
     rpm -i --define "_topdir $top" /tmp/srpm/plasma-setup-*.src.rpm
     spec=$top/SPECS/plasma-setup.spec
-    cp packages/plasma-setup/mcos-homed.patch "$top"/SOURCES/
+    cp packages/plasma-setup/mcos-encryption.patch "$top"/SOURCES/
     # add the patch and mark the build as MC-OS's (newer than Fedora's same version)
-    sed -i '/^Source0\?:/a Patch9001: mcos-homed.patch' "$spec"
+    sed -i '/^Source0\?:/a Patch9001: mcos-encryption.patch' "$spec"
     sed -i -E 's/^(Release:\s*\S+)/\1.mcos1/' "$spec"
     grep -q '%autosetup' "$spec" || sed -i '/^%setup/a %patch -P9001 -p1' "$spec"
     dnf -y builddep "$spec"

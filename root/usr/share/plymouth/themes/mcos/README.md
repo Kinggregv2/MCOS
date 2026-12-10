@@ -1,0 +1,15 @@
+# MC-OS start / unlock screen
+
+Shown while the computer starts. On an encrypted drive this is where the
+password is typed, so it is the screen people see as the "login".
+
+Put your art in this folder (all optional, PNG):
+
+| File             | What it is                                   | Size                                          |
+|------------------|----------------------------------------------|-----------------------------------------------|
+| `background.png` | full-screen wallpaper (cropped to fit)       | 3840×2160 (16:9), keep the middle uncluttered |
+| `box.png`        | password box; the dots are drawn dark on it  | about 360×44                                  |
+| `logo.png`       | logo or avatar above the box                 | about 128×128                                 |
+
+Without `box.png` the dots are drawn white straight on the wallpaper; without
+`background.png` the screen is dark grey.

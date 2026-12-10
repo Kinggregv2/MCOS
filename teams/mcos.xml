@@ -34,9 +34,11 @@
 		<package name="kdialog"/>
 
 		<!-- Per-user encryption: homes encrypted with each user's password -->
-		<!-- homectl: in its own package or in systemd itself, depending on the Fedora version -->
-		<package name="/usr/bin/homectl"/>
-		<package name="plasma-setup"/>  <!-- MC-OS build with "Encrypt my files", from mcos-repo -->
+		<package name="plasma-setup"/>  <!-- MC-OS build: one password for the encrypted drive and the account, from mcos-repo -->
+		<!-- the MC-OS start/unlock screen (plymouth script theme with text) -->
+		<package name="plymouth-plugin-script"/>
+		<package name="plymouth-plugin-label"/>
+		<package name="cryptsetup"/>
 
 		<!-- MC-OS Update tray app (root/usr/bin/mcos-update) -->
 		<package name="python3-pyqt6"/>

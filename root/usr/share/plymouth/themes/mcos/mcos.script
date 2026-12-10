@@ -1,0 +1,129 @@
+# MC-OS start and unlock screen (plymouth script theme).
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Art goes next to this file (all optional, see README.md):
+#   background.png  fills the whole screen (cropped to fit, like a wallpaper)
+#   logo.png        shown above the password box
+#   box.png         the password box, drawn behind the typed dots
+
+TEXT_FONT = "Sans 13";
+SMALL_FONT = "Sans 10";
+
+Window.SetBackgroundTopColor(0.07, 0.08, 0.10);
+Window.SetBackgroundBottomColor(0.07, 0.08, 0.10);
+
+screen_x = Window.GetX();
+screen_y = Window.GetY();
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+center_x = screen_x + screen_w / 2;
+center_y = screen_y + screen_h / 2;
+
+# --- wallpaper ----------------------------------------------------------------
+bg_image = Image("background.png");
+if (bg_image) {
+    bg_scale = Math.Max(screen_w / bg_image.GetWidth(), screen_h / bg_image.GetHeight());
+    bg_w = Math.Int(bg_image.GetWidth() * bg_scale + 0.5);
+    bg_h = Math.Int(bg_image.GetHeight() * bg_scale + 0.5);
+    bg_sprite = Sprite(bg_image.Scale(bg_w, bg_h));
+    bg_sprite.SetPosition(center_x - bg_w / 2, center_y - bg_h / 2, -100);
+}
+
+# --- password box -------------------------------------------------------------
+logo_image = Image("logo.png");
+box_image = Image("box.png");
+if (box_image) {
+    box_w = box_image.GetWidth();
+    box_h = box_image.GetHeight();
+} else {
+    box_w = 360;
+    box_h = 44;
+}
+box_x = center_x - box_w / 2;
+box_y = center_y - box_h / 2;
+
+logo_sprite = Sprite();
+box_sprite = Sprite();
+title_sprite = Sprite();
+dots_sprite = Sprite();
+hint_sprite = Sprite();
+message_sprite = Sprite();
+
+if (logo_image) logo_sprite.SetImage(logo_image);
+if (box_image) box_sprite.SetImage(box_image);
+
+if (logo_image) {
+    logo_sprite.SetPosition(center_x - logo_image.GetWidth() / 2, box_y - 60 - logo_image.GetHeight(), 10);
+}
+box_sprite.SetPosition(box_x, box_y, 10);
+
+fun set_prompt_visible(visible) {
+    opacity = 0;
+    if (visible) opacity = 1;
+    logo_sprite.SetOpacity(opacity);
+    box_sprite.SetOpacity(opacity);
+    title_sprite.SetOpacity(opacity);
+    dots_sprite.SetOpacity(opacity);
+    hint_sprite.SetOpacity(opacity);
+}
+set_prompt_visible(0);
+
+fun place_centered(sprite, image, y) {
+    sprite.SetImage(image);
+    sprite.SetPosition(center_x - image.GetWidth() / 2, y, 20);
+}
+
+global.attempts = 0;
+global.typed = 0;
+global.submitted = 0;
+
+fun show_password(prompt, bullets) {
+    # the system's own prompt ("Please enter passphrase for disk ...") is replaced
+    # with a friendly one; being asked again after Enter means the password was wrong
+    if (global.submitted) {
+        global.attempts++;
+        global.submitted = 0;
+    }
+    global.typed = bullets;
+
+    place_centered(title_sprite, Image.Text("Enter your password", 1, 1, 1, 1, TEXT_FONT), box_y - 34);
+
+    dots = "";
+    for (i = 0; i < bullets && i < 32; i++) dots += "•";
+    if (dots == "") dots = " ";
+    if (box_image) {
+        dots_image = Image.Text(dots, 0.1, 0.1, 0.12, 1, TEXT_FONT);
+    } else {
+        dots_image = Image.Text(dots, 1, 1, 1, 1, TEXT_FONT);
+    }
+    dots_sprite.SetImage(dots_image);
+    dots_sprite.SetPosition(center_x - dots_image.GetWidth() / 2, box_y + (box_h - dots_image.GetHeight()) / 2, 20);
+
+    if (global.attempts > 0) {
+        place_centered(hint_sprite, Image.Text("Wrong password, try again", 1, 0.55, 0.55, 1, SMALL_FONT), box_y + box_h + 14);
+    } else {
+        hint_sprite.SetImage(Image.Text(" ", 1, 1, 1, 0, SMALL_FONT));
+    }
+    set_prompt_visible(1);
+}
+
+fun show_normal() {
+    if (global.typed > 0) global.submitted = 1;
+    global.typed = 0;
+    set_prompt_visible(0);
+}
+
+fun show_message(text) {
+    image = Image.Text(text, 1, 1, 1, 0.8, SMALL_FONT);
+    message_sprite.SetImage(image);
+    message_sprite.SetPosition(center_x - image.GetWidth() / 2, screen_y + screen_h - 60, 20);
+}
+
+fun hide_message(text) {
+    message_sprite.SetImage(Image.Text(" ", 1, 1, 1, 0, SMALL_FONT));
+}
+
+Plymouth.SetDisplayPasswordFunction(show_password);
+Plymouth.SetDisplayNormalFunction(show_normal);
+Plymouth.SetMessageFunction(show_message);
+Plymouth.SetHideMessageFunction(hide_message);

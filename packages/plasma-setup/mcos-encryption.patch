@@ -1,0 +1,400 @@
+diff --git a/files/plasma-setup-polkit.rules b/files/plasma-setup-polkit.rules
+index 10f72e3..254522e 100644
+--- a/files/plasma-setup-polkit.rules
++++ b/files/plasma-setup-polkit.rules
+@@ -25,6 +25,7 @@ polkit.addRule(function (action, subject) {
+         "org.freedesktop.locale1.set-keyboard", // Keyboard layout
+         "org.freedesktop.locale1.set-locale", // System locale
+         "org.kde.plasmasetup.createuser", // User creation
++        "org.kde.plasmasetup.checkdiskpassword", // MC-OS: check the drive encryption password
+         "org.kde.plasmasetup.createflagfile", // Create completion flag file
+         "org.kde.plasmasetup.createnewuserautostarthook", // Create autostart hook for new user to perform cleanup tasks
+         "org.kde.plasmasetup.removeautologin", // Remove display manager autologin
+diff --git a/modules/account/contents/ui/main.qml b/modules/account/contents/ui/main.qml
+index 53c1658..45ea0cf 100644
+--- a/modules/account/contents/ui/main.qml
++++ b/modules/account/contents/ui/main.qml
+@@ -30,7 +30,18 @@ PlasmaSetupComponents.SetupModule {
+     */
+     property string usernameValidationMessage: AccountController.usernameValidationMessage(usernameField.text)
+ 
+-    nextEnabled: root.usernameValid && passwordField.text.length > 0 && repeatField.text === passwordField.text
++    // MC-OS: on an encrypted drive the password must be the one chosen in the installer
++    // (checked against the drive), so there is no second "confirm" field to type.
++    nextEnabled: root.usernameValid && passwordField.text.length > 0
++        && (AccountController.diskEncrypted
++            ? AccountController.diskPasswordState === AccountController.DiskPasswordMatches
++            : repeatField.text === passwordField.text)
++
++    Timer {
++        id: diskPasswordTimer
++        interval: 600
++        onTriggered: AccountController.checkDiskPassword(passwordField.text)
++    }
+ 
+     function onPageActivated() {
+         fullNameField.forceActiveFocus();
+@@ -208,7 +219,19 @@ PlasmaSetupComponents.SetupModule {
+                         }
+ 
+                         placeholderText: "" // Form label already indicates this
+-                        onTextChanged: debouncer.reset()
++                        onTextChanged: {
++                            debouncer.reset();
++                            if (AccountController.diskEncrypted) {
++                                AccountController.checkDiskPassword(""); // forget the old result
++                                diskPasswordTimer.restart();
++                            }
++                        }
++
++                        onAccepted: {
++                            if (AccountController.diskEncrypted && root.nextEnabled) {
++                                root.nextRequested();
++                            }
++                        }
+ 
+                         Binding {
+                             target: AccountController
+@@ -222,6 +245,8 @@ PlasmaSetupComponents.SetupModule {
+ 
+                         Kirigami.FormData.label: i18nc("@label:textbox", "Confirm Password")
+ 
++                        visible: !AccountController.diskEncrypted
++
+                         onActiveFocusChanged: {
+                             if (activeFocus) {
+                                 Qt.callLater(() => root.ensureVisible(repeatField));
+@@ -253,7 +278,30 @@ PlasmaSetupComponents.SetupModule {
+                         Layout.fillWidth: true
+                         type: Kirigami.MessageType.Error
+                         text: i18n("Passwords must match")
+-                        visible: passwordField.text !== "" && repeatField.text !== "" && passwordField.text !== repeatField.text && debouncer.isTriggered
++                        visible: !AccountController.diskEncrypted && passwordField.text !== "" && repeatField.text !== "" && passwordField.text !== repeatField.text && debouncer.isTriggered
++                    }
++
++                    // MC-OS: one password unlocks the computer and logs in
++                    Label {
++                        Layout.fillWidth: true
++                        Layout.maximumWidth: root.cardWidth
++                        visible: AccountController.diskEncrypted
++                        wrapMode: Text.Wrap
++                        text: i18n("Use the password you chose when installing MC-OS. You type it once when the computer starts.")
++                    }
++
++                    Kirigami.InlineMessage {
++                        Layout.fillWidth: true
++                        type: Kirigami.MessageType.Error
++                        text: i18n("That is not the password you chose when installing MC-OS.")
++                        visible: AccountController.diskEncrypted && AccountController.diskPasswordState === AccountController.DiskPasswordWrong
++                    }
++
++                    Kirigami.InlineMessage {
++                        Layout.fillWidth: true
++                        type: Kirigami.MessageType.Information
++                        text: i18n("Checking password…")
++                        visible: AccountController.diskEncrypted && AccountController.diskPasswordState === AccountController.DiskPasswordChecking
+                     }
+                 }
+             }
+diff --git a/src/accountcontroller.cpp b/src/accountcontroller.cpp
+index 4e4695d..1fdf411 100644
+--- a/src/accountcontroller.cpp
++++ b/src/accountcontroller.cpp
+@@ -17,6 +17,7 @@
+ #include <KLocalizedString>
+ 
+ #include <QApplication>
++#include <QDir>
+ #include <QFile>
+ #include <QVariantMap>
+ 
+@@ -56,6 +57,63 @@ AccountController::AccountController(QObject *parent)
+     : QObject(parent)
+ {
+     initializeExistingUserFlag();
++
++    // MC-OS: the drive is encrypted if any device-mapper device is a LUKS mapping.
++    const QStringList dmDevices = QDir(QStringLiteral("/sys/block")).entryList({QStringLiteral("dm-*")}, QDir::Dirs | QDir::NoDotAndDotDot);
++    for (const QString &dm : dmDevices) {
++        QFile uuid(QStringLiteral("/sys/block/%1/dm/uuid").arg(dm));
++        if (uuid.open(QIODevice::ReadOnly) && uuid.readAll().startsWith("CRYPT-LUKS")) {
++            m_diskEncrypted = true;
++            break;
++        }
++    }
++}
++
++bool AccountController::diskEncrypted() const
++{
++    return m_diskEncrypted;
++}
++
++AccountController::DiskPasswordState AccountController::diskPasswordState() const
++{
++    return m_diskPasswordState;
++}
++
++void AccountController::setDiskPasswordState(DiskPasswordState state)
++{
++    if (m_diskPasswordState != state) {
++        m_diskPasswordState = state;
++        Q_EMIT diskPasswordStateChanged();
++    }
++}
++
++void AccountController::checkDiskPassword(const QString &password)
++{
++    const int check = ++m_diskPasswordCheck;
++    if (password.isEmpty()) {
++        setDiskPasswordState(DiskPasswordUnknown);
++        return;
++    }
++    setDiskPasswordState(DiskPasswordChecking);
++
++    KAuth::Action action(QStringLiteral("org.kde.plasmasetup.checkdiskpassword"));
++    action.setHelperId(QStringLiteral("org.kde.plasmasetup"));
++    action.setArguments({{QStringLiteral("password"), password.toUtf8()}});
++    action.setTimeout(2 * 60 * 1000);
++
++    KAuth::ExecuteJob *job = action.execute();
++    connect(job, &KJob::result, this, [this, job, check]() {
++        if (check != m_diskPasswordCheck) {
++            return; // a newer check is running
++        }
++        if (job->error()) {
++            qCWarning(PlasmaSetup) << "Disk password check failed:" << job->errorString();
++            setDiskPasswordState(DiskPasswordUnknown);
++            return;
++        }
++        setDiskPasswordState(job->data().value(QStringLiteral("matches")).toBool() ? DiskPasswordMatches : DiskPasswordWrong);
++    });
++    job->start();
+ }
+ 
+ AccountController::~AccountController() = default;
+@@ -128,6 +186,8 @@ bool AccountController::createUser()
+         {QStringLiteral("password"), m_password},
+         {QStringLiteral("extraGroups"), userGroupsFromConfig()},
+     });
++    // MC-OS: checking the drive password can take a few seconds
++    action.setTimeout(2 * 60 * 1000);
+ 
+     KAuth::ExecuteJob *job = action.execute();
+     if (!job->exec()) {
+diff --git a/src/accountcontroller.h b/src/accountcontroller.h
+index 8844d58..2730c87 100644
+--- a/src/accountcontroller.h
++++ b/src/accountcontroller.h
+@@ -28,9 +28,36 @@ class AccountController : public QObject
+      */
+     Q_PROPERTY(bool hasExistingUsers READ hasExistingUsers NOTIFY hasExistingUsersChanged)
+ 
++    /**
++     * MC-OS: whether the system drive is encrypted (LUKS). The account password must then
++     * be the encryption password chosen in the installer, so the user has one password.
++     */
++    Q_PROPERTY(bool diskEncrypted READ diskEncrypted CONSTANT)
++
++    /**
++     * MC-OS: result of the last checkDiskPassword() call.
++     */
++    Q_PROPERTY(DiskPasswordState diskPasswordState READ diskPasswordState NOTIFY diskPasswordStateChanged)
++
+ public:
++    enum DiskPasswordState {
++        DiskPasswordUnknown,
++        DiskPasswordChecking,
++        DiskPasswordMatches,
++        DiskPasswordWrong,
++    };
++    Q_ENUM(DiskPasswordState)
++
+     ~AccountController() override;
+ 
++    bool diskEncrypted() const;
++    DiskPasswordState diskPasswordState() const;
++
++    /**
++     * MC-OS: check in the background whether the password unlocks the encrypted drive.
++     */
++    Q_INVOKABLE void checkDiskPassword(const QString &password);
++
+     /**
+      * Returns the singleton instance of AccountController.
+      *
+@@ -95,6 +122,7 @@ Q_SIGNALS:
+     void fullNameChanged();
+     void passwordChanged();
+     void hasExistingUsersChanged();
++    void diskPasswordStateChanged();
+ 
+ private:
+     /**
+@@ -118,6 +146,11 @@ private:
+      */
+     bool m_hasExistingUsers = false;
+ 
++    bool m_diskEncrypted = false;
++    DiskPasswordState m_diskPasswordState = DiskPasswordUnknown;
++    int m_diskPasswordCheck = 0;
++    void setDiskPasswordState(DiskPasswordState state);
++
+     /**
+      * Runs the detection routine once during construction to set the existing-user flag.
+      */
+diff --git a/src/auth/authhelper.cpp b/src/auth/authhelper.cpp
+index 652a800..904f275 100644
+--- a/src/auth/authhelper.cpp
++++ b/src/auth/authhelper.cpp
+@@ -159,6 +159,93 @@ static QString validateGroupName(const QString &group)
+     return QString();
+ }
+ 
++/**
++ * MC-OS: the block devices that hold an open LUKS mapping (the encrypted system drive).
++ */
++static QStringList luksBackingDevices()
++{
++    QStringList devices;
++    const QStringList dmDevices = QDir(QStringLiteral("/sys/block")).entryList({QStringLiteral("dm-*")}, QDir::Dirs | QDir::NoDotAndDotDot);
++    for (const QString &dm : dmDevices) {
++        QFile uuid(QStringLiteral("/sys/block/%1/dm/uuid").arg(dm));
++        if (!uuid.open(QIODevice::ReadOnly) || !uuid.readAll().startsWith("CRYPT-LUKS")) {
++            continue;
++        }
++        const QStringList slaves = QDir(QStringLiteral("/sys/block/%1/slaves").arg(dm)).entryList(QDir::AllEntries | QDir::NoDotAndDotDot);
++        for (const QString &slave : slaves) {
++            devices << QStringLiteral("/dev/") + slave;
++        }
++    }
++    return devices;
++}
++
++/**
++ * MC-OS: whether the password unlocks the encrypted system drive.
++ * Always true when the drive is not encrypted.
++ */
++static bool diskPasswordMatches(const QByteArray &password)
++{
++    const QStringList devices = luksBackingDevices();
++    if (devices.isEmpty()) {
++        return true;
++    }
++    const QString cryptsetup = findExecutable(QStringLiteral("cryptsetup"));
++    if (cryptsetup.isEmpty()) {
++        return false;
++    }
++    for (const QString &device : devices) {
++        QProcess process;
++        process.start(cryptsetup, {QStringLiteral("open"), QStringLiteral("--test-passphrase"), QStringLiteral("--key-file=-"), device});
++        if (!process.waitForStarted()) {
++            continue;
++        }
++        process.write(password);
++        process.closeWriteChannel();
++        if (!process.waitForFinished(90 * 1000)) {
++            process.kill();
++            process.waitForFinished();
++            continue;
++        }
++        if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
++            return true;
++        }
++    }
++    return false;
++}
++
++ActionReply PlasmaSetupAuthHelper::checkdiskpassword(const QVariantMap &args)
++{
++    QByteArray password = args.value(QStringLiteral("password")).toByteArray();
++    const bool matches = !password.isEmpty() && diskPasswordMatches(password);
++    std::fill(password.begin(), password.end(), '\0');
++
++    ActionReply reply = ActionReply::SuccessReply();
++    reply.setData({{QStringLiteral("matches"), matches}});
++    return reply;
++}
++
++/**
++ * MC-OS: on an encrypted drive the password is typed at the unlock screen when the computer
++ * starts, so log straight in afterwards instead of asking for the same password twice.
++ */
++static QString writeMcosAutologin(const QString &displayManagerConfig, const QString &username)
++{
++    QDir dir = QFileInfo(displayManagerConfig).dir();
++    if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
++        return QStringLiteral("Unable to create ") + dir.path();
++    }
++    QFile file(dir.filePath(QStringLiteral("50-mcos-autologin.conf")));
++    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
++        return QStringLiteral("Unable to write ") + file.fileName() + QStringLiteral(": ") + file.errorString();
++    }
++    QTextStream stream(&file);
++    stream << "# MC-OS: the drive is encrypted, its unlock screen is the login\n";
++    stream << "[Autologin]\n";
++    stream << "User=" << username << "\n";
++    stream << "Session=plasma\n";
++    return QString();
++}
++
+ ActionReply PlasmaSetupAuthHelper::createuser(const QVariantMap &args)
+ {
+     // Extract and validate input arguments.
+@@ -190,6 +277,13 @@ ActionReply PlasmaSetupAuthHelper::createuser(const QVariantMap &args)
+         return makeErrorReply(QStringLiteral("Password cannot be empty."));
+     }
+ 
++    // MC-OS: one password for everything: it has to be the drive's encryption password
++    const bool diskEncrypted = !luksBackingDevices().isEmpty();
++    if (diskEncrypted && !diskPasswordMatches(password)) {
++        std::fill(password.begin(), password.end(), '\0');
++        return makeErrorReply(QStringLiteral("The password must be the encryption password chosen during installation."));
++    }
++
+     // Build useradd command arguments
+     QStringList useraddArguments;
+ 
+@@ -295,6 +389,13 @@ ActionReply PlasmaSetupAuthHelper::createuser(const QVariantMap &args)
+         return makeErrorReply(QStringLiteral("chpasswd failed with exit code %1: %2").arg(chpasswdProcess.exitCode()).arg(stderrOutput));
+     }
+ 
++    if (diskEncrypted) {
++        const QString autologinError = writeMcosAutologin(displayManagerConfigPath(), username);
++        if (!autologinError.isEmpty()) {
++            return makeErrorReply(autologinError);
++        }
++    }
++
+     // Retrieve and return the newly created user's information
+     try {
+         UserInfo userInfo = getUserInfo(username);
+diff --git a/src/auth/authhelper.h b/src/auth/authhelper.h
+index 1593afe..213fc87 100644
+--- a/src/auth/authhelper.h
++++ b/src/auth/authhelper.h
+@@ -110,6 +110,12 @@ public Q_SLOTS:
+      */
+     ActionReply setnewusertempautologin(const QVariantMap &args);
+ 
++    /**
++     * MC-OS: check whether a password unlocks the encrypted system drive.
++     * Replies with data "matches" (bool).
++     */
++    ActionReply checkdiskpassword(const QVariantMap &args);
++
+ private:
+     /**
+      * Adds a user to the provided supplementary groups using usermod.
+diff --git a/src/auth/org.kde.plasmasetup.actions b/src/auth/org.kde.plasmasetup.actions
+index 8821a7c..477a5db 100644
+--- a/src/auth/org.kde.plasmasetup.actions
++++ b/src/auth/org.kde.plasmasetup.actions
+@@ -698,3 +698,8 @@ Description[uk]=Встановити налаштування тимчасово
+ Description[zh_CN]=设置新建用户的显示管理器临时自动登录配置
+ Description[zh_TW]=為新建立的使用者設定登入畫面的暫時性自動登入配置
+ Policy=no
++
++[org.kde.plasmasetup.checkdiskpassword]
++Name=Check Encryption Password
++Description=Check whether a password unlocks the encrypted system drive
++Policy=no

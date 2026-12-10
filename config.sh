@@ -107,6 +107,9 @@ PYEOF
 	fi
 	# the start/unlock screen with the MC-OS look (art in its theme folder)
 	plymouth-set-default-theme mcos
+	# KDE's Users page changes only the login password, which would leave the
+	# drive on the old one: hide it; MC-OS "Change Password" changes both
+	printf '\n[KDE Control Module Restrictions]\nkcm_users=false\n' >>/etc/xdg/kdeglobals
 fi
 
 #======================================

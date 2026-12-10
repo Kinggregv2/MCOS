@@ -1,0 +1,70 @@
+#!/usr/bin/bash
+# MC-OS Apps helper. Runs as root through pkexec, started by mcos-apps.
+#   install [--lang LANG] APP...   install the optional apps named
+# App names are the ids in /usr/bin/mcos-apps. Lines starting "## " name the
+# current stage for the window.
+set -uo pipefail
+export LANG=C.UTF-8
+
+stage() { echo "## $*"; }
+
+flathub() {
+    flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    # Fedora ships Flathub disabled/filtered; MC-OS uses the full Flathub.
+    flatpak remote-modify --system --enable --no-filter flathub
+}
+
+flatpak_install() { flathub && flatpak install -y --noninteractive --system flathub "$@"; }
+
+user_lang=""
+[[ ${1:-} == install ]] || { echo "usage: $0 install [--lang LANG] APP..." >&2; exit 2; }
+shift
+if [[ ${1:-} == --lang ]]; then user_lang=$2; shift 2; fi
+
+failed=()
+for app in "$@"; do
+    case $app in
+        libreoffice)
+            stage "Installing LibreOffice…"
+            dnf -y install libreoffice-writer libreoffice-calc libreoffice-impress \
+                libreoffice-draw libreoffice-math ;;
+        langpacks)
+            stage "Installing language packs…"
+            pkgs=(kde-l10n)
+            # e.g. de_DE.UTF-8 -> langpacks-de_DE or langpacks-de
+            l=${user_lang%%.*}
+            for cand in "langpacks-$l" "langpacks-${l%%_*}"; do
+                [[ -n $l && $l != C && $l != en* ]] || break
+                if dnf -q repoquery --available "$cand" 2>/dev/null | grep -q .; then
+                    pkgs+=("$cand"); break
+                fi
+            done
+            dnf -y install "${pkgs[@]}" ;;
+        discord)
+            stage "Installing Discord…"
+            dnf -y install discord ;;
+        artcraft)
+            stage "Installing the ArtCraft launcher…"
+            dnf -y install /usr/share/mcos/packages/artcraft-launcher-*.rpm ;;
+        keepassxc)
+            stage "Installing KeePassXC…"
+            dnf -y install keepassxc ;;
+        atlauncher)
+            stage "Installing ATLauncher…"
+            flatpak_install com.atlauncher.ATLauncher ;;
+        blender)
+            stage "Installing Blender…"
+            flatpak_install org.blender.Blender ;;
+        steam)
+            stage "Installing Steam…"
+            flatpak_install com.valvesoftware.Steam ;;
+        *)
+            echo "unknown app: $app" >&2; false ;;
+    esac || failed+=("$app")
+done
+
+if (( ${#failed[@]} )); then
+    stage "Some apps could not be installed: ${failed[*]}"
+    exit 1
+fi
+stage "Done."

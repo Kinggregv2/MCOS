@@ -1,0 +1,218 @@
+#!/usr/bin/python3
+# MC-OS Apps: pick optional apps to install. Shown once after the first login,
+# and always available from the app menu. Nothing here is on the ISO: each app is
+# downloaded only when picked.
+
+import os
+import subprocess
+import sys
+
+from PyQt6.QtCore import QProcess, Qt
+from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtWidgets import (
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QFrame, QGridLayout,
+    QLabel, QPlainTextEdit, QProgressBar, QVBoxLayout, QWidget,
+)
+
+APP_NAME = "MC-OS Apps"
+HELPER = "/usr/libexec/mcos-apps-helper"
+DONE_MARKER = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+                           "mcos", "apps-picked")
+
+# id: (name, what it is, how to tell it is installed)
+APPS = {
+    "libreoffice": ("LibreOffice", "Documents, spreadsheets and presentations", ("rpm", "libreoffice-writer")),
+    "langpacks":   ("Language packs", "MC-OS in your own language", ("rpm", "kde-l10n")),
+    "discord":     ("Discord", "Chat with friends", ("rpm", "discord")),
+    "atlauncher":  ("ATLauncher", "Minecraft launcher with modpacks", ("flatpak", "com.atlauncher.ATLauncher")),
+    "steam":       ("Steam", "Games store and launcher", ("flatpak", "com.valvesoftware.Steam")),
+    "blender":     ("Blender", "3D modelling and animation", ("flatpak", "org.blender.Blender")),
+    "artcraft":    ("ArtCraft launcher", "Drawing, photo, video and design apps", ("rpm", "artcraft-launcher")),
+    "keepassxc":   ("KeePassXC", "Password manager", ("rpm", "keepassxc")),
+}
+
+# Ticking a group ticks all of its apps.
+GROUPS = [
+    ("Games", "Discord, ATLauncher and Steam", ["discord", "atlauncher", "steam"]),
+    ("Art", "Blender and the ArtCraft launcher", ["blender", "artcraft"]),
+    ("Security", "KeePassXC password manager", ["keepassxc"]),
+]
+OTHER = ["libreoffice", "langpacks"]
+
+
+def installed(app_id):
+    kind, name = APPS[app_id][2]
+    cmd = ["rpm", "-q", name] if kind == "rpm" else ["flatpak", "info", name]
+    try:
+        return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
+
+def live_session():
+    try:
+        return "rd.live.image" in open("/proc/cmdline").read()
+    except OSError:
+        return False
+
+
+class AppsWindow(QDialog):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(QIcon.fromTheme("system-software-install"))
+        self.resize(620, 560)
+        self.app_boxes = {}
+        self.group_boxes = []
+
+        lay = QVBoxLayout(self)
+        title = QLabel("Pick the apps you want")
+        f = title.font(); f.setPointSize(f.pointSize() + 6); f.setBold(True); title.setFont(f)
+        lay.addWidget(title)
+        lay.addWidget(QLabel("They are downloaded and installed now. You can come back any time: "
+                             "open \"MC-OS Apps\" from the app menu."))
+
+        self.picker = QWidget()
+        grid = QVBoxLayout(self.picker)
+        grid.setContentsMargins(0, 8, 0, 0)
+
+        for name, desc, ids in GROUPS:
+            gbox = QCheckBox(f"{name}  ·  {desc}")
+            gf = gbox.font(); gf.setBold(True); gbox.setFont(gf)
+            gbox.setTristate(False)
+            grid.addWidget(gbox)
+            inner = QGridLayout(); inner.setContentsMargins(28, 0, 0, 8)
+            for row, app_id in enumerate(ids):
+                inner.addWidget(self.app_box(app_id), row, 0)
+            grid.addLayout(inner)
+            self.group_boxes.append((gbox, ids))
+            gbox.clicked.connect(lambda checked, ids=ids: self.set_group(ids, checked))
+
+        line = QFrame(); line.setFrameShape(QFrame.Shape.HLine); grid.addWidget(line)
+        other = QLabel("Other"); of = other.font(); of.setBold(True); other.setFont(of)
+        grid.addWidget(other)
+        inner = QGridLayout(); inner.setContentsMargins(28, 0, 0, 0)
+        for row, app_id in enumerate(OTHER):
+            inner.addWidget(self.app_box(app_id), row, 0)
+        grid.addLayout(inner)
+        grid.addStretch(1)
+        lay.addWidget(self.picker, 1)
+
+        self.status = QLabel(); self.status.setVisible(False)
+        sf = self.status.font(); sf.setBold(True); self.status.setFont(sf)
+        lay.addWidget(self.status)
+        self.bar = QProgressBar(); self.bar.setRange(0, 0); self.bar.setVisible(False)
+        lay.addWidget(self.bar)
+        self.log = QPlainTextEdit(); self.log.setReadOnly(True)
+        self.log.setFont(QFont("monospace")); self.log.setVisible(False)
+        lay.addWidget(self.log, 1)
+
+        self.buttons = QDialogButtonBox()
+        self.install_btn = self.buttons.addButton("Install", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.install_btn.clicked.connect(self.install)
+        self.skip_btn = self.buttons.addButton("Not now", QDialogButtonBox.ButtonRole.RejectRole)
+        self.skip_btn.clicked.connect(self.reject)
+        self.details_btn = self.buttons.addButton("Show details", QDialogButtonBox.ButtonRole.ActionRole)
+        self.details_btn.clicked.connect(lambda: self.log.setVisible(not self.log.isVisible()))
+        self.details_btn.setVisible(False)
+        lay.addWidget(self.buttons)
+
+        self.proc = None
+        self.refresh()
+
+    def app_box(self, app_id):
+        name, desc, _ = APPS[app_id]
+        box = QCheckBox(f"{name}  —  {desc}")
+        box.toggled.connect(self.sync_groups)
+        self.app_boxes[app_id] = box
+        return box
+
+    def set_group(self, ids, checked):
+        for app_id in ids:
+            box = self.app_boxes[app_id]
+            if box.isEnabled():
+                box.setChecked(checked)
+
+    def sync_groups(self):
+        for gbox, ids in self.group_boxes:
+            gbox.blockSignals(True)
+            gbox.setChecked(all(self.app_boxes[i].isChecked() for i in ids))
+            gbox.blockSignals(False)
+        self.install_btn.setEnabled(bool(self.picked()))
+
+    def refresh(self):
+        for app_id, box in self.app_boxes.items():
+            if installed(app_id):
+                box.setChecked(True); box.setEnabled(False)
+                box.setText(box.text().split("  (installed)")[0] + "  (installed)")
+        for gbox, ids in self.group_boxes:
+            gbox.setEnabled(any(self.app_boxes[i].isEnabled() for i in ids))
+        self.sync_groups()
+
+    def picked(self):
+        return [i for i, b in self.app_boxes.items() if b.isChecked() and b.isEnabled()]
+
+    def install(self):
+        apps = self.picked()
+        if not apps:
+            return
+        self.picker.setEnabled(False)
+        self.install_btn.setEnabled(False); self.skip_btn.setEnabled(False)
+        self.status.setText("Installing…"); self.status.setVisible(True)
+        self.bar.setRange(0, 0); self.bar.setVisible(True)
+        self.details_btn.setVisible(True)
+        self.proc = QProcess(self)
+        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self.read_output)
+        self.proc.finished.connect(self.finished_install)
+        lang = os.environ.get("LANG", "")
+        self.proc.start("pkexec", [HELPER, "install", "--lang", lang] + apps)
+
+    def read_output(self):
+        for line in bytes(self.proc.readAllStandardOutput()).decode(errors="replace").splitlines():
+            if line.startswith("## "):
+                self.status.setText(line[3:])
+            else:
+                self.log.appendPlainText(line)
+
+    def finished_install(self, code, _status):
+        self.bar.setRange(0, 1); self.bar.setValue(1)
+        self.picker.setEnabled(True); self.skip_btn.setEnabled(True)
+        self.skip_btn.setText("Close")
+        if code == 0:
+            self.status.setText("All done. Your new apps are in the app menu.")
+            mark_done()
+        elif code in (126, 127):
+            self.status.setText("Install cancelled.")
+        else:
+            self.log.setVisible(True)
+        self.refresh()
+
+    def closeEvent(self, e):
+        if self.proc and self.proc.state() != QProcess.ProcessState.NotRunning:
+            e.ignore()  # don't stop an install halfway
+        else:
+            super().closeEvent(e)
+
+
+def mark_done():
+    os.makedirs(os.path.dirname(DONE_MARKER), exist_ok=True)
+    open(DONE_MARKER, "w").close()
+
+
+def main():
+    first_run = "--first-run" in sys.argv
+    if first_run and (os.path.exists(DONE_MARKER) or live_session()):
+        return
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setDesktopFileName("mcos-apps")
+    w = AppsWindow()
+    w.show()
+    app.exec()
+    if first_run:
+        mark_done()  # ask only once; the menu entry stays
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,4 @@
 outdir-build/
 outdir/
-local-rpms/repodata/
 __pycache__/
 *.whl

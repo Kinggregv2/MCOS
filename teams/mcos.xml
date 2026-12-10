@@ -1,7 +1,7 @@
 <image>
 	<!-- MC-OS additions on top of Fedora KDE Plasma Desktop. -->
 
-	<!-- RPM Fusion (for Discord). Signing keys come from distribution-gpg-keys. -->
+	<!-- RPM Fusion (release packages, so MC-OS Apps can install Discord). Keys come from distribution-gpg-keys. -->
 	<repository type="rpm-md" alias="rpmfusion-free" sourcetype="metalink">
 		<source path="https://mirrors.rpmfusion.org/metalink?repo=free-fedora-$releasever&amp;arch=$basearch">
 			<signing key="file:///usr/share/distribution-gpg-keys/rpmfusion/RPM-GPG-KEY-rpmfusion-free-fedora-$releasever"/>
@@ -23,12 +23,6 @@
 		</source>
 	</repository>
 
-	<!-- RPMs kept in this repository (local-rpms/), e.g. the ArtCraft launcher.
-	     .github/build-iso.sh turns the folder into a package repository. -->
-	<repository type="rpm-md" alias="mcos-local" package_gpgcheck="false">
-		<source path="this://./local-rpms"/>
-	</repository>
-
 	<packages type="image" patternType="plusRecommended" profiles="KDE-Desktop-Disk,KDE-Desktop-Live">
 		<!-- Needed by the first-boot NVIDIA setup (mokutil, kmodgenca). -->
 		<package name="mokutil"/>
@@ -41,14 +35,12 @@
 		<!-- One update icon in the tray: MC-OS Update replaces Discover's -->
 		<ignore name="plasma-discover-notifier"/>
 
-		<!-- Keeps RPM Fusion enabled on the installed system, so Discord gets updates. -->
+		<!-- Keeps RPM Fusion enabled on the installed system (Discord, NVIDIA drivers). -->
 		<package name="rpmfusion-free-release"/>
 		<package name="rpmfusion-nonfree-release"/>
 
 		<!-- Apps added -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
-		<package name="discord"/>
-		<package name="artcraft-launcher"/>  <!-- creative apps (replaces KolourPaint) -->
 
 		<!-- Media: VLC replaces the players; no paint app -->
 		<ignore name="dragon"/>
@@ -73,5 +65,11 @@
 		<ignore name="kpat"/>
 		<ignore name="kmouth"/>
 		<ignore name="qrca"/>
+	</packages>
+
+	<!-- Not on the ISO: offered in MC-OS Apps (root/usr/bin/mcos-apps) instead. -->
+	<packages type="uninstall" profiles="KDE-Desktop-Disk,KDE-Desktop-Live">
+		<package name="libreoffice-core"/>
+		<package name="kde-l10n"/>
 	</packages>
 </image>

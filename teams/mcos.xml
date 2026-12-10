@@ -1,21 +1,63 @@
 <image>
 	<!-- MC-OS additions on top of Fedora KDE Plasma Desktop. -->
-	<repository type="rpm-md" alias="librewolf">
-		<source path="https://repo.librewolf.net">
-			<!-- copied here from root/ by .github/build-iso.sh -->
-			<signing key="file:///etc/pki/rpm-gpg/RPM-GPG-KEY-librewolf"/>
+
+	<!-- RPM Fusion (for Discord). Signing keys come from distribution-gpg-keys. -->
+	<repository type="rpm-md" alias="rpmfusion-free" sourcetype="metalink">
+		<source path="https://mirrors.rpmfusion.org/metalink?repo=free-fedora-$releasever&amp;arch=$basearch">
+			<signing key="file:///usr/share/distribution-gpg-keys/rpmfusion/RPM-GPG-KEY-rpmfusion-free-fedora-$releasever"/>
 		</source>
 	</repository>
+	<repository type="rpm-md" alias="rpmfusion-free-updates" sourcetype="metalink">
+		<source path="https://mirrors.rpmfusion.org/metalink?repo=free-fedora-updates-released-$releasever&amp;arch=$basearch">
+			<signing key="file:///usr/share/distribution-gpg-keys/rpmfusion/RPM-GPG-KEY-rpmfusion-free-fedora-$releasever"/>
+		</source>
+	</repository>
+	<repository type="rpm-md" alias="rpmfusion-nonfree" sourcetype="metalink">
+		<source path="https://mirrors.rpmfusion.org/metalink?repo=nonfree-fedora-$releasever&amp;arch=$basearch">
+			<signing key="file:///usr/share/distribution-gpg-keys/rpmfusion/RPM-GPG-KEY-rpmfusion-nonfree-fedora-$releasever"/>
+		</source>
+	</repository>
+	<repository type="rpm-md" alias="rpmfusion-nonfree-updates" sourcetype="metalink">
+		<source path="https://mirrors.rpmfusion.org/metalink?repo=nonfree-fedora-updates-released-$releasever&amp;arch=$basearch">
+			<signing key="file:///usr/share/distribution-gpg-keys/rpmfusion/RPM-GPG-KEY-rpmfusion-nonfree-fedora-$releasever"/>
+		</source>
+	</repository>
+
 	<packages type="image" patternType="plusRecommended" profiles="KDE-Desktop-Disk,KDE-Desktop-Live">
 		<!-- Needed by the first-boot NVIDIA setup (mokutil, kmodgenca). -->
 		<package name="mokutil"/>
 		<package name="kdialog"/>
-		<!-- Browser: LibreWolf instead of Firefox -->
-		<package name="librewolf"/>
+
+		<!-- Keeps RPM Fusion enabled on the installed system, so Discord gets updates. -->
+		<package name="rpmfusion-free-release"/>
+		<package name="rpmfusion-nonfree-release"/>
+
+		<!-- Apps added -->
+		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
+		<package name="discord"/>
+
+		<!-- Media: VLC replaces these -->
+		<ignore name="dragon"/>
+		<ignore name="elisa-player"/>
+
+		<!-- Internet: no browser (MC-OS will ship its own), no email/PIM -->
 		<ignore name="firefox"/>
 		<ignore name="firefox-langpacks"/>
-		<!-- Media player: VLC, set as default in root/etc/xdg/mimeapps.list -->
-		<package name="vlc"/>
-		<!-- MC-OS apps go here, one per line, e.g. <package name="steam"/> -->
+		<ignore name="kmail"/>
+		<ignore name="kontact"/>
+		<ignore name="korganizer"/>
+		<ignore name="kaddressbook"/>
+		<ignore name="akregator"/>
+		<ignore name="kleopatra"/>
+		<ignore name="neochat"/>
+
+		<!-- Small extras -->
+		<ignore name="kcalc"/>
+		<ignore name="kmahjongg"/>
+		<ignore name="kmines"/>
+		<ignore name="kpat"/>
+		<ignore name="kmouth"/>
+		<ignore name="qrca"/>
+		<ignore name="keditbookmarks"/>
 	</packages>
 </image>

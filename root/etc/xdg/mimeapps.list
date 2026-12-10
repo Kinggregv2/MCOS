@@ -1,8 +1,4 @@
 [Default Applications]
-text/html=librewolf.desktop
-application/xhtml+xml=librewolf.desktop
-x-scheme-handler/http=librewolf.desktop
-x-scheme-handler/https=librewolf.desktop
 video/mp4=org.videolan.VLC.desktop;vlc.desktop;
 video/x-matroska=org.videolan.VLC.desktop;vlc.desktop;
 video/webm=org.videolan.VLC.desktop;vlc.desktop;

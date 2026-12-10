@@ -78,6 +78,15 @@ if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
 fi
 
 #======================================
+# MC-OS: per-user encrypted homes (systemd-homed)
+#--------------------------------------
+if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
+	systemctl enable systemd-homed.service
+	# log in to homed users through PAM (unlocks their home with their password)
+	authselect enable-feature with-systemd-homed || authselect select local with-systemd-homed --force
+fi
+
+#======================================
 # Setup default services
 #--------------------------------------
 

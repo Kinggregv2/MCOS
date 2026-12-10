@@ -2,3 +2,4 @@ outdir-build/
 outdir/
 __pycache__/
 *.whl
+mcos-repo/

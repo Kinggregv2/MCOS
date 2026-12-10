@@ -23,10 +23,19 @@
 		</source>
 	</repository>
 
+	<!-- Packages MC-OS rebuilds itself (made by .github/build-iso.sh), e.g. plasma-setup -->
+	<repository type="rpm-md" alias="mcos" priority="1" package_gpgcheck="false">
+		<source path="this://./mcos-repo"/>
+	</repository>
+
 	<packages type="image" patternType="plusRecommended" profiles="KDE-Desktop-Disk,KDE-Desktop-Live">
 		<!-- Needed by the first-boot NVIDIA setup (mokutil, kmodgenca). -->
 		<package name="mokutil"/>
 		<package name="kdialog"/>
+
+		<!-- Per-user encryption: homes encrypted with each user's password -->
+		<package name="systemd-homed"/>
+		<package name="plasma-setup"/>  <!-- MC-OS build with "Encrypt my files", from mcos-repo -->
 
 		<!-- MC-OS Update tray app (root/usr/bin/mcos-update) -->
 		<package name="python3-pyqt6"/>

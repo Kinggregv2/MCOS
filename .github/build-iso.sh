@@ -1,7 +1,28 @@
 #!/usr/bin/bash
 # Runs inside a Fedora container: builds the MC-OS live ISO into ./out
 set -euo pipefail
-dnf -y install kiwi kiwi-systemdeps distribution-gpg-keys
+dnf -y install kiwi kiwi-systemdeps distribution-gpg-keys rpm-build createrepo_c 'dnf-command(builddep)' 'dnf-command(download)'
+
+# Rebuild Fedora's plasma-setup with the MC-OS patch (packages/plasma-setup/)
+# and offer it to kiwi through a local repository (mcos-repo/, see teams/mcos.xml).
+build_plasma_setup() {
+    local top=/tmp/rpmbuild spec
+    mkdir -p "$top"/SOURCES /tmp/srpm
+    dnf download --source --destdir=/tmp/srpm plasma-setup
+    rpm -i --define "_topdir $top" /tmp/srpm/plasma-setup-*.src.rpm
+    spec=$top/SPECS/plasma-setup.spec
+    cp packages/plasma-setup/mcos-homed.patch "$top"/SOURCES/
+    # add the patch and mark the build as MC-OS's (newer than Fedora's same version)
+    sed -i '/^Source0\?:/a Patch9001: mcos-homed.patch' "$spec"
+    sed -i -E 's/^(Release:\s*\S+)/\1.mcos1/' "$spec"
+    grep -q '%autosetup' "$spec" || sed -i '/^%setup/a %patch -P9001 -p1' "$spec"
+    dnf -y builddep "$spec"
+    rpmbuild -bb --define "_topdir $top" "$spec"
+    mkdir -p mcos-repo
+    cp "$top"/RPMS/*/plasma-setup*.rpm mcos-repo/
+    createrepo_c mcos-repo
+}
+build_plasma_setup
 # RPMs from local-rpms/ go onto the system for MC-OS Apps to install on request
 install -Dm644 -t root/usr/share/mcos/packages local-rpms/*.rpm
 # kiwi 11 dropped --color-output, which Fedora's wrapper still passes

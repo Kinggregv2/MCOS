@@ -1,0 +1,37 @@
+---
+# yaml-language-server: $schema=https://schema.blue-build.org/module-list-v1.json
+# Shared by every MC-OS image. Put apps and settings here.
+modules:
+  - type: files
+    files:
+      - source: system
+        destination: /
+
+  - type: os-release
+    properties:
+      NAME: MC-OS
+      PRETTY_NAME: MC-OS (based on Fedora Kinoite)
+      ID: mc-os
+      ID_LIKE: fedora
+
+  # Apps from Fedora's repos (by package name).
+  - type: dnf
+    install:
+      packages: []
+      # An app that is only available as an .rpm can be listed by its download link:
+      #   - https://example.com/someapp.rpm
+
+  # Desktop apps from Flathub, installed on first boot.
+  - type: default-flatpaks
+    configurations:
+      - notify: true
+        scope: system
+        install: []
+          # - org.mozilla.firefox
+
+  - type: systemd
+    system:
+      enabled:
+        - mc-os-gpu-check.service
+
+  - type: signing

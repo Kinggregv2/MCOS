@@ -1,0 +1,12 @@
+[Unit]
+Description=MC-OS: install NVIDIA drivers if an NVIDIA GPU is present
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/mc-os/gpu-check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/mc-os-gpu-check
+
+[Install]
+WantedBy=multi-user.target

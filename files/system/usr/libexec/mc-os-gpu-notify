@@ -1,0 +1,30 @@
+#!/usr/bin/bash
+# MC-OS: tells the logged-in user when the NVIDIA driver setup needs a restart.
+STATE=/var/lib/mc-os/gpu-check
+FAILED=/var/lib/mc-os/gpu-check-failed
+SEEN=${XDG_STATE_HOME:-$HOME/.local/state}/mc-os-gpu-notified
+[[ -f $SEEN ]] && exit 0
+
+# Wait while the check (and download) is still running.
+while systemctl is-active --quiet mc-os-gpu-check.service || [[ ! -f $STATE ]]; do
+    systemctl is-enabled --quiet mc-os-gpu-check.service || exit 0
+    if [[ -f $FAILED ]] && ! systemctl is-active --quiet mc-os-gpu-check.service; then
+        kdialog --title "MC-OS" --sorry "Setting up NVIDIA drivers failed. Check your internet connection; MC-OS will try again on the next restart."
+        exit 0
+    fi
+    sleep 30
+done
+
+case $(cat "$STATE") in
+    pending)
+        msg="NVIDIA drivers are ready. Restart now to start using them?" ;;
+    pending-secureboot)
+        msg="NVIDIA drivers are ready. Restart now to start using them?
+
+Secure Boot is on: after restarting, a blue screen appears.
+Choose \"Enroll MOK\", then \"Continue\", \"Yes\", and type the password: bluebuild" ;;
+    *) mkdir -p "${SEEN%/*}"; touch "$SEEN"; exit 0 ;;
+esac
+
+mkdir -p "${SEEN%/*}"; touch "$SEEN"
+kdialog --title "MC-OS" --yesno "$msg" && systemctl reboot

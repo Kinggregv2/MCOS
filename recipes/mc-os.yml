@@ -1,0 +1,13 @@
+---
+# yaml-language-server: $schema=https://schema.blue-build.org/recipe-v1.json
+# Published to ghcr.io/<your-github-user>/mc-os
+name: mc-os
+description: "MC-OS - Standard image (AMD / Intel graphics)"
+base-image: ghcr.io/blue-build/base-images/fedora-kinoite
+image-version: latest
+
+modules:
+  - from-file: common.yml
+  - type: script
+    snippets:
+      - "mkdir -p /usr/share/mc-os && echo base > /usr/share/mc-os/flavor"

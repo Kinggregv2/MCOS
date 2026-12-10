@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=MC-OS driver setup notice
+Exec=/usr/libexec/mc-os-gpu-notify
+NoDisplay=true
+OnlyShowIn=KDE;

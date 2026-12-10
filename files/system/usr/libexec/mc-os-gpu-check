@@ -1,0 +1,48 @@
+#!/usr/bin/bash
+# MC-OS: on first boot, if an NVIDIA GPU is present, switch this machine
+# to the matching MC-OS NVIDIA image. Runs once; the result is kept in $STATE.
+set -uo pipefail
+
+STATE_DIR=/var/lib/mc-os
+STATE=$STATE_DIR/gpu-check
+FAILED=$STATE_DIR/gpu-check-failed   # no $STATE on failure, so it retries next boot
+FLAVOR=$(cat /usr/share/mc-os/flavor 2>/dev/null || echo base)
+mkdir -p "$STATE_DIR"
+
+[[ -f $STATE ]] && exit 0
+# NVIDIA images already have the drivers.
+[[ $FLAVOR != base ]] && { echo none > "$STATE"; exit 0; }
+
+# Find NVIDIA display controllers (vendor 0x10de, PCI class 0x03xxxx).
+target=""
+for dev in /sys/bus/pci/devices/*; do
+    [[ $(cat "$dev/vendor") == 0x10de ]] || continue
+    [[ $(cat "$dev/class") == 0x03* ]] || continue
+    id=$(( $(cat "$dev/device") ))
+    if (( id >= 0x1e00 )); then
+        target=mc-os-nvidia           # Turing (GTX 16xx / RTX 20xx) and newer: open driver
+    elif (( id >= 0x1340 )) && [[ $target != mc-os-nvidia ]]; then
+        target=mc-os-nvidia-legacy    # Maxwell / Pascal / Volta: driver 580
+    fi                                # older cards: no supported driver, stay on base
+done
+
+[[ -z $target ]] && { echo none > "$STATE"; exit 0; }
+
+# Work out which registry this machine came from, e.g. ghcr.io/<user>/mc-os:latest
+current=$(bootc status --format=json 2>/dev/null || bootc status --json)
+image=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"]["image"])' <<<"$current") || {
+    touch "$FAILED"; exit 1; }
+new_image=$(sed -E "s#/mc-os(:|@|\$)#/$target\1#" <<<"$image")
+
+echo "MC-OS: NVIDIA GPU found, switching $image -> $new_image"
+if ! bootc switch --enforce-container-sigpolicy "$new_image"; then
+    touch "$FAILED"; exit 1
+fi
+rm -f "$FAILED"
+
+# With Secure Boot on, the driver's signing key must be enrolled at next boot.
+if mokutil --sb-state 2>/dev/null | grep -q enabled; then
+    printf 'bluebuild\nbluebuild\n' | mokutil --import /etc/pki/akmods/certs/akmods-blue-build.der \
+        && echo pending-secureboot > "$STATE" && exit 0
+fi
+echo pending > "$STATE"

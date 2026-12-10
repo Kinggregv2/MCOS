@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=MC-OS driver setup notice
+Exec=/usr/libexec/mcos-nvidia-notify
+NoDisplay=true
+OnlyShowIn=KDE;

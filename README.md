@@ -1,3 +1,24 @@
+# MC-OS
+
+MC-OS is Fedora KDE Plasma Desktop with a few extras, for people who just want
+to play Minecraft. This repository is a fork of Fedora's own image build files
+(`kiwi-descriptions`, branch `f45`); MC-OS changes are kept small so Fedora's
+updates can be merged in easily.
+
+MC-OS changes:
+
+- `teams/mcos.xml`: extra packages (apps go here)
+- `root/`: files added to the system (NVIDIA first-boot setup)
+- `config.sh`: enables the NVIDIA first-boot setup
+- `.github/workflows/build-iso.yml`: builds the installer ISO on GitHub
+
+The ISO is built with the `KDE-Desktop-Live` profile. Download it from the
+latest run under the repository's Actions tab.
+
+MC-OS is not affiliated with or endorsed by the Fedora Project.
+
+---
+
 
 # Fedora KIWI image descriptions
 

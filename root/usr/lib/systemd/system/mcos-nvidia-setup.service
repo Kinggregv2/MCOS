@@ -1,0 +1,15 @@
+[Unit]
+Description=MC-OS: install NVIDIA drivers if an NVIDIA GPU is present
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/mcos/nvidia-setup
+# Not on the live ISO, only on installed systems.
+ConditionKernelCommandLine=!rd.live.image
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/mcos-nvidia-setup
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

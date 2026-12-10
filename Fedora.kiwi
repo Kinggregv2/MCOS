@@ -42,6 +42,7 @@
 	<include from="this://./teams/server.xml"/>
 	<include from="this://./teams/workstation.xml"/>
 	<include from="this://./teams/kde.xml"/>
+	<include from="this://./teams/mcos.xml"/>
 	<include from="this://./teams/xfce.xml"/>
 	<include from="this://./teams/cinnamon.xml"/>
 	<include from="this://./teams/mate.xml"/>

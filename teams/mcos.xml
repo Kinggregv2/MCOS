@@ -1,0 +1,9 @@
+<image>
+	<!-- MC-OS additions on top of Fedora KDE Plasma Desktop. -->
+	<packages type="image" patternType="plusRecommended" profiles="KDE-Desktop-Disk,KDE-Desktop-Live">
+		<!-- Needed by the first-boot NVIDIA setup (mokutil, kmodgenca). -->
+		<package name="mokutil"/>
+		<package name="kdialog"/>
+		<!-- MC-OS apps go here, one per line, e.g. <package name="steam"/> -->
+	</packages>
+</image>

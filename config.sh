@@ -71,6 +71,13 @@ if [[ "$kiwi_profiles" == *"Cloud"* ]] || [[ "$kiwi_profiles" == *"Disk"* ]] || 
 fi
 
 #======================================
+# MC-OS: first-boot NVIDIA driver setup
+#--------------------------------------
+if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
+	systemctl enable mcos-nvidia-setup.service
+fi
+
+#======================================
 # Setup default services
 #--------------------------------------
 

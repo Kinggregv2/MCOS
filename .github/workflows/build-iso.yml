@@ -1,0 +1,46 @@
+name: Build MC-OS ISO
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 1 * *" # monthly, so the ISO ships recent Fedora updates
+
+concurrency:
+  group: build-iso
+  cancel-in-progress: true
+
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          df -h /
+
+      - name: Build ISO in a Fedora container
+        run: |
+          mkdir -p out
+          sudo docker run --rm --privileged \
+            -v /dev:/dev -v "$PWD":/src -w /src \
+            registry.fedoraproject.org/fedora:45 bash -euc '
+              dnf -y install kiwi kiwi-systemdeps distribution-gpg-keys
+              ./kiwi-build --kiwi-file=Fedora.kiwi --image-type=iso \
+                --image-profile=KDE-Desktop-Live --output-dir=/src/out
+            '
+          sudo chown -R "$USER" out
+          ls -lh out
+
+      - name: Upload ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: mc-os-iso
+          path: out/*.iso
+          compression-level: 0
+          retention-days: 30

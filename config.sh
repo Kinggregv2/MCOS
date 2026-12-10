@@ -81,6 +81,8 @@ fi
 # MC-OS: per-user encrypted homes (systemd-homed)
 #--------------------------------------
 if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
+	# fail the build rather than ship MC-OS without working encryption
+	command -v homectl >/dev/null || { echo "MC-OS: homectl missing" >&2; exit 1; }
 	systemctl enable systemd-homed.service
 	# log in to homed users through PAM (unlocks their home with their password)
 	authselect enable-feature with-systemd-homed || authselect select local with-systemd-homed --force

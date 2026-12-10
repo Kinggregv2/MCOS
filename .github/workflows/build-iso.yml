@@ -30,13 +30,14 @@ jobs:
           sudo docker run --rm --privileged \
             -v /dev:/dev -v "$PWD":/src -w /src \
             registry.fedoraproject.org/fedora:45 .github/build-iso.sh
-          sudo chown -R "$USER" out
-          ls -lh out
+          # kiwi writes the ISO to out-build/ (out/ is only used for release bundles)
+          sudo chown -R "$USER" out out-build
+          ls -lh out-build/*.iso
 
       - name: Upload ISO
         uses: actions/upload-artifact@v4
         with:
           name: mc-os-iso
-          path: out/*.iso
+          path: out-build/*.iso
           compression-level: 0
           retention-days: 30

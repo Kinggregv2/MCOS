@@ -23,8 +23,9 @@
 		</source>
 	</repository>
 
-	<!-- RPMs kept in this repository (local-rpms/), e.g. the ArtCraft launcher -->
-	<repository type="rpm-dir" alias="mcos-local" package_gpgcheck="false">
+	<!-- RPMs kept in this repository (local-rpms/), e.g. the ArtCraft launcher.
+	     .github/build-iso.sh turns the folder into a package repository. -->
+	<repository type="rpm-md" alias="mcos-local" package_gpgcheck="false">
 		<source path="this://./local-rpms"/>
 	</repository>
 

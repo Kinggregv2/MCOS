@@ -34,8 +34,10 @@ jobs:
               # kiwi 11 dropped --color-output, which Fedora's wrapper still passes
               sed -i "s/ --color-output//" kiwi-build
               # make sure the kiwi-ng command is present
-              rpm -ql kiwi-cli | grep bin/ || true
-              command -v kiwi-ng || ln -sf "$(rpm -ql kiwi-cli | grep -m1 "bin/kiwi")" /usr/local/bin/kiwi-ng
+              rpm -q kiwi-cli python3-kiwi || true
+              rpm -ql kiwi-cli || true
+              ls -l /usr/bin | grep -i kiwi || true
+              cat /usr/lib/python3*/site-packages/kiwi*.dist-info/entry_points.txt || true
               kiwi-ng --version
               ./kiwi-build --kiwi-file=Fedora.kiwi --image-type=iso \
                 --image-profile=KDE-Desktop-Live --output-dir=/src/out

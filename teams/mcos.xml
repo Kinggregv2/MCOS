@@ -23,6 +23,11 @@
 		</source>
 	</repository>
 
+	<!-- RPMs kept in this repository (local-rpms/), e.g. the ArtCraft launcher -->
+	<repository type="rpm-dir" alias="mcos-local" package_gpgcheck="false">
+		<source path="this://./local-rpms"/>
+	</repository>
+
 	<packages type="image" patternType="plusRecommended" profiles="KDE-Desktop-Disk,KDE-Desktop-Live">
 		<!-- Needed by the first-boot NVIDIA setup (mokutil, kmodgenca). -->
 		<package name="mokutil"/>
@@ -35,6 +40,7 @@
 		<!-- Apps added -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
 		<package name="discord"/>
+		<package name="artcraft-launcher"/>  <!-- creative apps (replaces KolourPaint) -->
 
 		<!-- Media: VLC replaces the players; no paint app -->
 		<ignore name="dragon"/>

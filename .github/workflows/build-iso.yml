@@ -31,6 +31,8 @@ jobs:
             -v /dev:/dev -v "$PWD":/src -w /src \
             registry.fedoraproject.org/fedora:45 bash -euc '
               dnf -y install kiwi kiwi-systemdeps distribution-gpg-keys
+              # kiwi 11 dropped --color-output, which Fedora's wrapper still passes
+              sed -i "s/ --color-output//" kiwi-build
               ./kiwi-build --kiwi-file=Fedora.kiwi --image-type=iso \
                 --image-profile=KDE-Desktop-Live --output-dir=/src/out
             '

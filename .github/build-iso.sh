@@ -31,9 +31,9 @@ sed -i 's/ --color-output//' kiwi-build
     --image-profile=KDE-Desktop-Live --output-dir=/src/out
 
 # Show what takes the most space, to help keep the ISO small
-root=out-build/build/image-root
+root=$PWD/out-build/build/image-root
 if [[ -d $root ]]; then
     echo "Largest packages (installed size, MiB):"
-    rpm --root "$root" -qa --qf '%{SIZE} %{NAME}\n' | sort -rn | head -40 |
-        awk '{printf "%8.1f  %s\n", $1/1048576, $2}'
+    { rpm --root "$root" -qa --qf '%{SIZE} %{NAME}\n' | sort -rn | head -40 |
+        awk '{printf "%8.1f  %s\n", $1/1048576, $2}'; } || true
 fi

@@ -1,0 +1,281 @@
+#!/usr/bin/python3
+# MC-OS Update: system tray icon that updates everything with one click.
+#
+# Checks for updates in the background and, when asked, updates
+# - all system packages: apps, the kernel, drivers (NVIDIA modules are
+#   rebuilt by akmods automatically), Discord, firmware packages
+# - Flatpak apps (system and the user's own)
+# - MC-OS itself, when a new MC-OS version (a newer Fedora base) is out
+#
+# The privileged work is done by /usr/libexec/mcos-update-helper via pkexec.
+
+import json
+import os
+import subprocess
+import sys
+import urllib.request
+
+from PyQt6.QtCore import QProcess, QTimer
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtGui import QAction, QIcon, QFont
+from PyQt6.QtWidgets import (
+    QApplication, QDialog, QDialogButtonBox, QLabel, QMenu, QMessageBox,
+    QPlainTextEdit, QProgressBar, QStyle, QSystemTrayIcon, QVBoxLayout,
+)
+
+APP_NAME = "MC-OS Update"
+HELPER = "/usr/libexec/mcos-update-helper"
+# Raised by the MC-OS maintainers once a new MC-OS version is tested.
+VERSION_URL = "https://raw.githubusercontent.com/Kinggregv2/MCOS/main/version.json"
+CHECK_EVERY_MS = 6 * 60 * 60 * 1000  # 6 hours
+FIRST_CHECK_MS = 5 * 60 * 1000       # 5 minutes after login
+
+
+def icon(name_list):
+    for name in name_list:
+        if QIcon.hasThemeIcon(name):
+            return QIcon.fromTheme(name)
+    # No icon theme: fall back to Qt's built-in refresh icon.
+    return QApplication.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload)
+
+
+# MC-OS's own icon (mcos-update) once its artwork is installed; theme icons until then.
+ICON_IDLE = ["mcos-update", "update-none", "system-software-update"]
+ICON_AVAILABLE = ["mcos-update-available", "update-high", "system-software-update"]
+
+
+def installed_fedora():
+    try:
+        return int(subprocess.run(["rpm", "-E", "%fedora"], capture_output=True,
+                                  text=True, check=True).stdout.strip())
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+
+
+def newest_mcos_fedora():
+    """Fedora version that the newest MC-OS is based on, or None if unknown."""
+    try:
+        with urllib.request.urlopen(VERSION_URL, timeout=20) as r:
+            return int(json.load(r)["fedora"])
+    except Exception:
+        return None
+
+
+class UpdateDialog(QDialog):
+    """Shows the update running and its output."""
+
+    def __init__(self, args, title):
+        super().__init__()
+        self.setWindowTitle(APP_NAME)
+        self.resize(720, 460)
+        self.needs_restart = False
+        self.upgrade_ready = False
+        lay = QVBoxLayout(self)
+        self.status = QLabel(title)
+        f = self.status.font(); f.setBold(True); self.status.setFont(f)
+        lay.addWidget(self.status)
+        self.bar = QProgressBar(); self.bar.setRange(0, 0)
+        lay.addWidget(self.bar)
+        self.log = QPlainTextEdit(); self.log.setReadOnly(True)
+        self.log.setFont(QFont("monospace"))
+        self.log.setVisible(False)
+        lay.addWidget(self.log)
+        self.buttons = QDialogButtonBox()
+        self.details = self.buttons.addButton("Show details", QDialogButtonBox.ButtonRole.ActionRole)
+        self.details.clicked.connect(self.toggle_details)
+        self.restart = self.buttons.addButton("Restart now", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.restart.setVisible(False)
+        self.restart.clicked.connect(self.do_restart)
+        self.close_btn = self.buttons.addButton(QDialogButtonBox.StandardButton.Close)
+        self.close_btn.setEnabled(False)
+        self.close_btn.clicked.connect(self.accept)
+        lay.addWidget(self.buttons)
+
+        self.proc = QProcess(self)
+        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self.read_output)
+        self.proc.finished.connect(self.done_running)
+        self.proc.start("pkexec", [HELPER] + args)
+
+    def do_restart(self):
+        if self.upgrade_ready:
+            subprocess.Popen(["pkexec", HELPER, "finish-upgrade"])
+        else:
+            subprocess.Popen(["systemctl", "reboot"])
+
+    def toggle_details(self):
+        self.log.setVisible(not self.log.isVisible())
+        self.details.setText("Hide details" if self.log.isVisible() else "Show details")
+
+    def read_output(self):
+        for line in bytes(self.proc.readAllStandardOutput()).decode(errors="replace").splitlines():
+            if line.startswith("## "):          # stage name from the helper
+                self.status.setText(line[3:])
+            elif line == "@@ RESTART":           # helper says a restart is needed
+                self.needs_restart = True
+            elif line == "@@ RESTART-UPGRADE":   # new MC-OS downloaded, installs at restart
+                self.needs_restart = self.upgrade_ready = True
+            else:
+                self.log.appendPlainText(line)
+
+    def done_running(self, code, _status):
+        self.bar.setRange(0, 1); self.bar.setValue(1)
+        self.close_btn.setEnabled(True)
+        if code == 0:
+            if self.upgrade_ready:
+                self.status.setText("The new MC-OS is ready. Restart to install it.")
+            else:
+                self.status.setText("Everything is up to date." +
+                                    (" Restart to finish." if self.needs_restart else ""))
+            self.restart.setVisible(self.needs_restart)
+        elif code in (126, 127):  # password prompt cancelled / not allowed
+            self.status.setText("Update cancelled.")
+        else:
+            self.status.setText("Something went wrong. Click \"Show details\" to see what happened.")
+            self.log.setVisible(True)
+
+    def closeEvent(self, e):
+        if self.proc.state() != QProcess.ProcessState.NotRunning:
+            e.ignore()  # don't stop an update halfway
+        else:
+            super().closeEvent(e)
+
+
+class Tray:
+    def __init__(self, app):
+        self.app = app
+        self.tray = QSystemTrayIcon(icon(ICON_IDLE))
+        self.tray.setToolTip(f"{APP_NAME}: checking…")
+        self.new_fedora = None
+        self.dialog = None
+
+        menu = QMenu()
+        self.status_action = QAction("Checking for updates…"); self.status_action.setEnabled(False)
+        self.update_action = QAction(icon(["system-software-update"]), "Update everything")
+        self.update_action.triggered.connect(self.update_everything)
+        self.upgrade_action = QAction(icon(["system-upgrade", "system-software-update"]), "")
+        self.upgrade_action.triggered.connect(self.upgrade_mcos)
+        self.upgrade_action.setVisible(False)
+        check = QAction(icon(["view-refresh"]), "Check now"); check.triggered.connect(self.check)
+        for a in (self.status_action, self.update_action, self.upgrade_action):
+            menu.addAction(a)
+        menu.addSeparator(); menu.addAction(check)
+        self._menu, self._actions = menu, [check]
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self.clicked)
+        self.tray.show()
+
+        self.checker = None
+        QTimer.singleShot(FIRST_CHECK_MS, self.check)
+        self.timer = QTimer(); self.timer.timeout.connect(self.check); self.timer.start(CHECK_EVERY_MS)
+
+    def clicked(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.update_everything()
+
+    # --- checking -------------------------------------------------------
+    def check(self):
+        if self.checker and self.checker.state() != QProcess.ProcessState.NotRunning:
+            return
+        self.status_action.setText("Checking for updates…")
+        self.checker = QProcess(self.app)
+        self.checker.finished.connect(self.checked)
+        # Runs unprivileged: only reads the package lists.
+        self.checker.start("sh", ["-c",
+            "n=$(dnf -q check-upgrade --refresh 2>/dev/null | grep -c '^[^ ]'); "
+            "f=$(flatpak remote-ls --updates 2>/dev/null | wc -l); echo $((n+f))"])
+
+    def checked(self, *_):
+        try:
+            count = int(bytes(self.checker.readAllStandardOutput()).decode().strip() or 0)
+        except ValueError:
+            count = 0
+        except RuntimeError:  # app is shutting down
+            return
+        cur, new = installed_fedora(), newest_mcos_fedora()
+        self.new_fedora = new if (cur and new and new > cur) else None
+
+        self.upgrade_action.setVisible(bool(self.new_fedora))
+        if self.new_fedora:
+            self.upgrade_action.setText(f"Upgrade to the new MC-OS (Fedora {self.new_fedora})")
+        if count or self.new_fedora:
+            self.tray.setIcon(icon(ICON_AVAILABLE))
+            text = f"{count} update{'s' if count != 1 else ''} available" if count else "Up to date"
+            if self.new_fedora:
+                text += " · new MC-OS version"
+            self.status_action.setText(text)
+            self.tray.setToolTip(f"{APP_NAME}: {text}. Click to update everything.")
+            self.tray.setVisible(True)
+        else:
+            self.tray.setIcon(icon(ICON_IDLE))
+            self.status_action.setText("Everything is up to date")
+            self.tray.setToolTip(f"{APP_NAME}: everything is up to date")
+
+    # --- updating -------------------------------------------------------
+    def update_everything(self):
+        if self.dialog and self.dialog.isVisible():
+            self.dialog.raise_(); return
+        # The user's own Flatpak apps don't need admin rights.
+        subprocess.Popen(["flatpak", "update", "--user", "-y", "--noninteractive"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.dialog = UpdateDialog(["update"], "Updating everything…")
+        self.dialog.finished.connect(lambda *_: self.check())
+        self.dialog.show()
+
+    def upgrade_mcos(self):
+        if not self.new_fedora:
+            return
+        ok = QMessageBox.question(None, APP_NAME,
+            f"Upgrade to the new MC-OS (based on Fedora {self.new_fedora})?\n\n"
+            "The download happens now; the upgrade itself is installed during a restart "
+            "and can take 15–30 minutes. Your files and apps are kept.")
+        if ok != QMessageBox.StandardButton.Yes:
+            return
+        self.dialog = UpdateDialog(["upgrade", str(self.new_fedora)],
+                                   f"Downloading MC-OS (Fedora {self.new_fedora})…")
+        self.dialog.show()
+
+
+SOCKET = f"mcos-update-{os.getuid()}"
+
+
+def already_running(message):
+    """If MC-OS Update is already running, pass it the message and return True."""
+    s = QLocalSocket()
+    s.connectToServer(SOCKET)
+    if not s.waitForConnected(500):
+        return False
+    s.write(message.encode()); s.flush(); s.waitForBytesWritten(1000); s.disconnectFromServer()
+    return True
+
+
+def main():
+    app = QApplication(sys.argv)
+    if already_running("update" if "--update" in sys.argv else "show"):
+        return
+    app.setApplicationName(APP_NAME)
+    app.setDesktopFileName("mcos-update")
+    app.setQuitOnLastWindowClosed(False)
+    if not QSystemTrayIcon.isSystemTrayAvailable():
+        # Opened from the app menu without a tray: just run the update.
+        d = UpdateDialog(["update"], "Updating everything…")
+        d.show()
+        app.setQuitOnLastWindowClosed(True)
+        sys.exit(app.exec())
+    tray = Tray(app)
+    QLocalServer.removeServer(SOCKET)
+    server = QLocalServer(); server.listen(SOCKET)
+
+    def on_message():
+        conn = server.nextPendingConnection()
+        conn.waitForReadyRead(1000)
+        if bytes(conn.readAll()).decode() == "update":
+            tray.update_everything()
+    server.newConnection.connect(on_message)
+    if "--update" in sys.argv:  # from the app menu entry
+        tray.update_everything()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

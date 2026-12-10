@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=MC-OS Update
+Exec=/usr/bin/mcos-update
+Icon=system-software-update
+NoDisplay=true
+X-KDE-autostart-phase=2

@@ -34,6 +34,13 @@
 		<package name="mokutil"/>
 		<package name="kdialog"/>
 
+		<!-- MC-OS Update tray app (root/usr/bin/mcos-update) -->
+		<package name="python3-pyqt6"/>
+		<package name="polkit"/>
+		<package name="dnf5-plugins"/>
+		<!-- One update icon in the tray: MC-OS Update replaces Discover's -->
+		<ignore name="plasma-discover-notifier"/>
+
 		<!-- Keeps RPM Fusion enabled on the installed system, so Discord gets updates. -->
 		<package name="rpmfusion-free-release"/>
 		<package name="rpmfusion-nonfree-release"/>

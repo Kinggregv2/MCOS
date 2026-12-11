@@ -11,9 +11,11 @@
 # /usr/share/mcos/github-apps.json and updated the same way, from their newest release.
 #
 # Where a file came from is read from the download link that browsers and Dolphin
-# save on it (user.xdg.origin.url / user.xdg.referrer.url), or else from the download
-# history of Firefox-based browsers such as MC-Browser. Files that didn't come
-# from a GitHub release are ignored. Runs as the user; .rpm files that were installed
+# save on it (user.xdg.origin.url / user.xdg.referrer.url: Chromium-based browsers,
+# Dolphin), or else from the download history of Firefox-based (MC-Browser, Firefox,
+# LibreWolf) and Chromium-based browsers (Chrome, Brave, Edge, Vivaldi, Opera),
+# Flatpak ones too. Files that didn't come from a GitHub release are ignored.
+# Runs as the user; .rpm files that were installed
 # normally are downloaded here and printed as "@@ RPM <file>" lines, for MC-OS
 # Update's admin helper to install.
 
@@ -74,17 +76,25 @@ def xattr(path, name):
         return ""
 
 
-def firefox_profiles():
-    """Profile folders of Firefox-based browsers (MC-Browser, Firefox, LibreWolf…)."""
+def home_globs(*patterns):
+    """Matches under the home folder, also inside Flatpak apps' own folders."""
     home = os.path.expanduser("~")
     found = []
-    for ini in glob.glob(os.path.join(home, ".*", "profiles.ini")) + \
-            glob.glob(os.path.join(home, ".*", "*", "profiles.ini")) + \
-            glob.glob(os.path.join(home, ".config", "*", "*", "profiles.ini")):
+    for base in [home] + glob.glob(os.path.join(home, ".var", "app", "*")):
+        for pattern in patterns:
+            found += glob.glob(os.path.join(base, pattern))
+    return found
+
+
+def firefox_profiles():
+    """Profile folders of Firefox-based browsers (MC-Browser, Firefox, LibreWolf…)."""
+    found = []
+    for ini in home_globs(".*/profiles.ini", ".*/*/profiles.ini", ".config/*/*/profiles.ini",
+                          "config/*/*/profiles.ini"):
         parser = configparser.ConfigParser(interpolation=None, strict=False)
         try:
             parser.read(ini)
-        except configparser.Error:
+        except (configparser.Error, UnicodeDecodeError):
             continue
         for section in parser.sections():
             folder = parser[section].get("Path")
@@ -97,36 +107,57 @@ def firefox_profiles():
     return found
 
 
-def browser_history_url(path):
-    """Where a Firefox-based browser downloaded the file from (from its download history)."""
-    path = os.path.realpath(path)
-    for profile in firefox_profiles():
-        # the browser keeps its history locked while it runs: read a copy
-        with tempfile.TemporaryDirectory() as tmp:
+def chromium_histories():
+    """History databases of Chromium-based browsers (Chrome, Chromium, Brave, Edge, Vivaldi, Opera…)."""
+    return [f for f in home_globs(".config/*/History", ".config/*/*/History", ".config/*/*/*/History",
+                                  "config/*/History", "config/*/*/History", "config/*/*/*/History")
+            if os.path.isfile(f)]
+
+
+def read_copy(db_file, query):
+    """Rows from a browser's database; it's locked while the browser runs, so read a copy."""
+    with tempfile.TemporaryDirectory() as tmp:
+        name = os.path.basename(db_file)
+        try:
+            for extra in ("", "-wal", "-journal"):
+                if os.path.exists(db_file + extra):
+                    shutil.copyfile(db_file + extra, os.path.join(tmp, name + extra))
+            db = sqlite3.connect(os.path.join(tmp, name))
             try:
-                for name in ("places.sqlite", "places.sqlite-wal"):
-                    if os.path.exists(os.path.join(profile, name)):
-                        shutil.copyfile(os.path.join(profile, name), os.path.join(tmp, name))
-                db = sqlite3.connect(os.path.join(tmp, "places.sqlite"))
-                rows = db.execute(
-                    "SELECT a.content, p.url FROM moz_annos a"
-                    " JOIN moz_anno_attributes n ON n.id = a.anno_attribute_id"
-                    " JOIN moz_places p ON p.id = a.place_id"
-                    " WHERE n.name = 'downloads/destinationFileURI'"
-                    " ORDER BY a.dateAdded DESC").fetchall()
+                return db.execute(query).fetchall()
+            finally:
                 db.close()
-            except (OSError, sqlite3.Error):
-                continue
-        for target, url in rows:
+        except (OSError, sqlite3.Error):
+            return []
+
+
+def browser_history_urls(path):
+    """Where a browser's download history says the file came from (newest first)."""
+    path = os.path.realpath(path)
+    urls = []
+    for profile in firefox_profiles():
+        for target, url in read_copy(os.path.join(profile, "places.sqlite"),
+                "SELECT a.content, p.url FROM moz_annos a"
+                " JOIN moz_anno_attributes n ON n.id = a.anno_attribute_id"
+                " JOIN moz_places p ON p.id = a.place_id"
+                " WHERE n.name = 'downloads/destinationFileURI' ORDER BY a.dateAdded DESC"):
             if target.startswith("file://") and os.path.realpath(unquote(target[7:])) == path:
-                return url
-    return ""
+                urls.append(url)
+    for history in chromium_histories():
+        for row in read_copy(history,
+                "SELECT d.target_path, d.current_path,"
+                " (SELECT url FROM downloads_url_chains c WHERE c.id = d.id ORDER BY chain_index LIMIT 1),"
+                " (SELECT url FROM downloads_url_chains c WHERE c.id = d.id ORDER BY chain_index DESC LIMIT 1),"
+                " d.referrer, d.tab_url FROM downloads d ORDER BY d.start_time DESC"):
+            if path in (os.path.realpath(row[0] or "/"), os.path.realpath(row[1] or "/")):
+                urls += [u for u in row[2:] if u]
+    return urls
 
 
 def github_source(path):
     """(owner/repo, tag or None) if the file was downloaded from a GitHub release."""
-    for url in (xattr(path, "user.xdg.origin.url"), xattr(path, "user.xdg.referrer.url"),
-                browser_history_url(path)):
+    for url in [xattr(path, "user.xdg.origin.url"), xattr(path, "user.xdg.referrer.url")] + \
+            browser_history_urls(path):
         if not url:
             continue
         u = urlparse(url)

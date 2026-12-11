@@ -258,18 +258,20 @@ def built_in():
     apps = {}
     for entry in listed:
         name = entry["rpm"]
-        r = subprocess.run(["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", name],
-                           capture_output=True, text=True)
+        # with an "asset" pattern (its group: the version), only the version is compared, not the release
+        query = "%{VERSION}" if entry.get("asset") else "%{VERSION}-%{RELEASE}"
+        r = subprocess.run(["rpm", "-q", "--qf", query, name], capture_output=True, text=True)
         if r.returncode == 0:
             apps["builtin:" + name] = {"repo": entry["repo"], "rpm": name, "how": "rpm", "name": entry.get("name", name),
-                                       "builtin": True, "version": r.stdout}
+                                       "builtin": True, "version": r.stdout, "pattern": entry.get("asset")}
     return apps
 
 
 def newer_built_in(app):
     """The newest release's .rpm of a built-in program, if its version isn't the installed one."""
     release = api(f"/repos/{app['repo']}/releases/latest")
-    pattern = re.compile(rf"(?:^|-){re.escape(app['rpm'])}-([^-]+-[^-]+)\.(?:{ARCH}|noarch)\.rpm$")
+    pattern = re.compile(app["pattern"].replace("{ARCH}", ARCH) if app.get("pattern") else
+                         rf"(?:^|-){re.escape(app['rpm'])}-([^-]+-[^-]+)\.(?:{ARCH}|noarch)\.rpm$")
     for asset in release.get("assets", []):
         m = pattern.search(asset["name"])
         if m and asset.get("browser_download_url"):

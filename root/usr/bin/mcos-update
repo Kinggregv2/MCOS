@@ -11,6 +11,8 @@
 #   (sandboxed or installed .rpm), from
 #   their GitHub project (/usr/libexec/mcos-github-apps)
 # - the Linux inside each MC-OS Sandbox (mcos-sandbox refresh-all)
+# - whatever other programs register under ~/.local/share/mcos-update/providers
+#   (the MC OS launcher: its modpacks)
 #
 # The privileged work is done by /usr/libexec/mcos-update-helper via pkexec.
 
@@ -32,6 +34,20 @@ APP_NAME = "MC-OS Update"
 HELPER = "/usr/libexec/mcos-update-helper"
 GITHUB_APPS = "/usr/libexec/mcos-github-apps"
 SANDBOX = "/usr/bin/mcos-sandbox"
+# Other programs can add their own updates: an executable here answering "count" (prints a
+# number) and "update" (prints "## " lines naming each step), run as the user. The MC OS
+# launcher puts one here for its modpacks.
+PROVIDERS = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")),
+                         "mcos-update", "providers")
+
+
+def providers():
+    try:
+        names = sorted(os.listdir(PROVIDERS))
+    except OSError:
+        return []
+    paths = [os.path.join(PROVIDERS, n) for n in names if not n.startswith(".")]
+    return [p for p in paths if os.path.isfile(p) and os.access(p, os.X_OK)]
 # Raised by the MC-OS maintainers once a new MC-OS version is tested.
 VERSION_URL = "https://raw.githubusercontent.com/Kinggregv2/MCOS/main/version.json"
 CHECK_EVERY_MS = 6 * 60 * 60 * 1000  # 6 hours
@@ -109,6 +125,7 @@ class UpdateDialog(QDialog):
         if args[0] == "update":
             self.user_steps = [(p, a) for p, a in ((GITHUB_APPS, ["update"]), (SANDBOX, ["refresh-all"]))
                                if os.access(p, os.X_OK)]
+            self.user_steps += [(p, ["update"]) for p in providers()]
         self.proc.finished.connect(self.next_step)
         self.next_step()
 
@@ -222,7 +239,12 @@ class Tray:
             f"g=$({GITHUB_APPS} count 2>/dev/null || echo 0); "
             "w=$(fwupdmgr get-updates --json 2>/dev/null | python3 -c 'import json,sys; "
             "print(sum(len(d.get(\"Releases\", [])) > 0 for d in json.load(sys.stdin).get(\"Devices\", [])))' "
-            "2>/dev/null || echo 0); echo $((n+f+g+w))"])
+            "2>/dev/null || echo 0); "
+            # each provider's count, at most 2 minutes each; anything that isn't a number counts 0
+            "p=0; for x in \"$0\"/*; do [ -f \"$x\" ] && [ -x \"$x\" ] || continue; "
+            "c=$(timeout 120 \"$x\" count 2>/dev/null | tail -n1); "
+            "case $c in ''|*[!0-9]*) c=0;; esac; p=$((p+c)); done; "
+            "echo $((n+f+g+w+p))", PROVIDERS])
 
     def checked(self, *_):
         try:

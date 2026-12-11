@@ -227,10 +227,13 @@ def main():
             replace(f)
         except OSError:
             pass
-    if os.path.isfile(PLACEHOLDER):
+    # MC OS's default wallpaper once there is one, else the Temporary Asset picture
+    walls = sorted(glob.glob("/usr/share/wallpapers/MCOS/contents/images/*.png"))
+    picture = walls[-1] if walls else PLACEHOLDER
+    if os.path.isfile(picture):
         for f in background_files():
             try:
-                replace_picture(f, PLACEHOLDER)
+                replace_picture(f, picture)
             except (OSError, ImportError):
                 pass
     green_css()

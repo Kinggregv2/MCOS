@@ -8,7 +8,7 @@ PNG unless noted; transparent background where it says "icon".
 
 | # | What | Put it at | Size | Until then |
 |---|---|---|---|---|
-| 1 | Desktop wallpaper (also the lock screen, and the start/unlock screen when #2 is missing) | `root/usr/share/wallpapers/MCOS/contents/images/3840x2160.png` | 3840×2160 | Temporary Asset picture |
+| 1 | Desktop wallpaper (also the lock screen, and the start/unlock screen when #2 is missing) | `root/usr/share/wallpapers/MCOS/contents/images/3840x2160.png` | 3840×2160 | your forest screenshot (1920×1022); desert and End ones are extra choices (`MCOS-Desert`, `MCOS-End`) |
 
 ## Nice to have
 

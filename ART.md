@@ -20,7 +20,7 @@ PNG unless noted; transparent background where it says "icon".
 | 5 | "Sandboxing failed" wallpaper: shown only if a sandboxed program ever breaks out (see MC-OS Sandbox) | `root/usr/share/mcos/sandbox-failed.png` | 3840×2160 | plain red |
 | 6 | MC-OS Update icon (icon) | `root/usr/share/icons/hicolor/256x256/apps/mcos-update.png` | 256×256 | MC OS logo |
 | 7 | Own icons for MC-OS Apps, Change Password and MC-OS Sandbox (icon), instead of the MC OS logo | tell me, I'll add a spot | 256×256 | MC OS logo |
-| 8 | Wide logo (logo with text side by side), for places shaped like a banner (installer header) | tell me, I'll add a spot | about 600×200 | square MC OS logo, centred |
+| 8 | Wide logo (logo with text side by side), for places shaped like a banner (installer header) | tell me, I'll add a spot | about 600×200 | MC OS logo stretched to fit |
 | 9 | Boot menu background (the "Start MC OS" screen) | tell me, I'll add a spot | 1920×1080 | black |
 
 ## Other projects

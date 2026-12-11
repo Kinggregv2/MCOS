@@ -52,38 +52,36 @@ def replace(path):
         if not size:
             return
         src = logo_png(max(size))
-        try:  # same size as Fedora's, the logo centred in it
+        try:  # exactly Fedora's size: the logo is stretched to fill it
             from PIL import Image
-            w, h = size
-            side = min(w, h)
-            canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            logo = Image.open(src).convert("RGBA").resize((side, side), Image.LANCZOS)
-            canvas.paste(logo, ((w - side) // 2, (h - side) // 2), logo)
-            canvas.save(real)
+            Image.open(src).convert("RGBA").resize(size, Image.LANCZOS).save(real)
         except ImportError:
             with open(src, "rb") as a, open(real, "wb") as b:
                 b.write(a.read())
     elif real.endswith(".svg"):
         w, h = svg_size(real) or (256.0, 256.0)
-        side = min(w, h)
         data = base64.b64encode(open(logo_png(int(max(w, h))), "rb").read()).decode()
-        with open(real, "w") as f:
+        with open(real, "w") as f:  # the logo stretched to fill it
             f.write(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
                     f'width="{w:g}" height="{h:g}" viewBox="0 0 {w:g} {h:g}">'
-                    f'<image x="{(w - side) / 2:g}" y="{(h - side) / 2:g}" width="{side:g}" height="{side:g}" '
+                    f'<image x="0" y="0" width="{w:g}" height="{h:g}" preserveAspectRatio="none" '
                     f'xlink:href="data:image/png;base64,{data}"/></svg>\n')
 
 
 def logo_files():
-    """Fedora's logo images (not its wallpapers)."""
-    try:
-        files = subprocess.run(["rpm", "-ql", "fedora-logos"], capture_output=True, text=True).stdout.split()
-    except OSError:
-        files = []
-    files += glob.glob("/usr/share/anaconda/pixmaps/*logo*") + glob.glob("/usr/share/cockpit/branding/fedora*/*")
-    keep = re.compile(r"(logo|start-here|watermark|fedora|anaconda_header|sidebar)", re.I)
+    """Every branded picture of base Fedora (all of fedora-logos, the installer's and Cockpit's
+    branding), not its wallpapers."""
+    files = []
+    for package in ("fedora-logos", "fedora-logos-httpd", "fedora-logos-classic"):
+        try:
+            files += subprocess.run(["rpm", "-ql", package], capture_output=True, text=True).stdout.split()
+        except OSError:
+            pass
+    installer = re.compile(r"(logo|header|sidebar|topbar|banner|brand|fedora)", re.I)
+    files += [f for f in glob.glob("/usr/share/anaconda/pixmaps/**/*", recursive=True) if installer.search(f)]
+    files += glob.glob("/usr/share/cockpit/branding/fedora*/*")
     skip = re.compile(r"(background|wallpaper|/backgrounds/)", re.I)
-    return sorted({f for f in files if f.endswith((".png", ".svg")) and keep.search(f) and not skip.search(f)})
+    return sorted({f for f in files if f.endswith((".png", ".svg")) and not skip.search(f)})
 
 
 def os_release():

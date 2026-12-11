@@ -1,10 +1,10 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# MC-OS: keeps programs that were downloaded from GitHub up to date.
+# MC-OS: keeps downloaded programs (sandboxed, or .rpm installed normally) up to date.
 #
 #   mcos-github-apps remember FILE sandbox SANDBOX   FILE was opened in that sandbox
 #   mcos-github-apps remember FILE rpm               FILE (an .rpm) was installed normally
-#   mcos-github-apps count                           how many have a newer GitHub release
+#   mcos-github-apps count                           how many have a newer version
 #   mcos-github-apps update                          update them (used by MC-OS Update)
 #
 # Programs that come with MC-OS from GitHub (MC-Browser, Audio Nodes) are listed in
@@ -14,13 +14,16 @@
 # save on it (user.xdg.origin.url / user.xdg.referrer.url: Chromium-based browsers,
 # Dolphin), or else from the download history of Firefox-based (MC-Browser, Firefox,
 # LibreWolf) and Chromium-based browsers (Chrome, Brave, Edge, Vivaldi, Opera),
-# Flatpak ones too. Files that didn't come from a GitHub release are ignored.
+# Flatpak ones too. From a GitHub release: updated from the project's newest release.
+# From any other link: when the file behind that same link changes (sites with a fixed
+# "latest" link), the new file is installed; links with the version in them never change.
 # Runs as the user; .rpm files that were installed
 # normally are downloaded here and printed as "@@ RPM <file>" lines, for MC-OS
 # Update's admin helper to install.
 
 import configparser
 import glob
+import hashlib
 import json
 import os
 import re
@@ -133,6 +136,11 @@ def read_copy(db_file, query):
 
 def browser_history_urls(path):
     """Where a browser's download history says the file came from (newest first)."""
+    return [url for url, _ in browser_history(path)]
+
+
+def browser_history(path):
+    """(link, whether it's the file's own download link rather than a page) from browsers' histories."""
     path = os.path.realpath(path)
     urls = []
     for profile in firefox_profiles():
@@ -142,7 +150,7 @@ def browser_history_urls(path):
                 " JOIN moz_places p ON p.id = a.place_id"
                 " WHERE n.name = 'downloads/destinationFileURI' ORDER BY a.dateAdded DESC"):
             if target.startswith("file://") and os.path.realpath(unquote(target[7:])) == path:
-                urls.append(url)
+                urls.append((url, True))
     for history in chromium_histories():
         for row in read_copy(history,
                 "SELECT d.target_path, d.current_path,"
@@ -150,7 +158,8 @@ def browser_history_urls(path):
                 " (SELECT url FROM downloads_url_chains c WHERE c.id = d.id ORDER BY chain_index DESC LIMIT 1),"
                 " d.referrer, d.tab_url FROM downloads d ORDER BY d.start_time DESC"):
             if path in (os.path.realpath(row[0] or "/"), os.path.realpath(row[1] or "/")):
-                urls += [u for u in row[2:] if u]
+                # the link that was clicked, where it led, then the pages
+                urls += [(u, i < 2) for i, u in enumerate(row[2:]) if u]
     return urls
 
 
@@ -180,6 +189,46 @@ def github_source(path):
                 except Exception:
                     return None
     return None
+
+
+def download_link(path):
+    """The link the file was downloaded from (the one clicked, before any redirect), or None."""
+    for url, is_file in browser_history(path):
+        if is_file and url.startswith(("https://", "http://")):
+            return url
+    origin = xattr(path, "user.xdg.origin.url")
+    return origin if origin.startswith(("https://", "http://")) else None
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def link_state(url):
+    """What the server says about the file behind a link now (changes when the file does)."""
+    req = urllib.request.Request(url, headers={"User-Agent": "MC-OS-Update"})
+    with urllib.request.urlopen(req, timeout=30) as r:  # only the headers are read
+        return {"etag": r.headers.get("ETag"), "modified": r.headers.get("Last-Modified"),
+                "length": r.headers.get("Content-Length"), "final": r.geturl()}
+
+
+LINK_RECHECK = 7 * 24 * 60 * 60  # links whose server tells nothing: download to compare once a week
+
+
+def newer_link(app):
+    """For a program from an ordinary download link: whether the file behind the link changed."""
+    state = link_state(app["url"])
+    known = any(state[k] for k in ("etag", "modified"))
+    if known and state == app.get("state"):
+        return None
+    if not known and time.time() - app.get("checked", 0) < LINK_RECHECK:
+        return None
+    return ({"tag_name": "the newest version", "state": state},
+            {"name": app["asset"], "browser_download_url": app["url"]})
 
 
 def asset_pattern(name):
@@ -242,7 +291,10 @@ def tidy(apps):
             now = subprocess.run(["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", app["rpm"]],
                                  capture_output=True, text=True).stdout
             if now == pending["version"]:
-                app["tag"], app["asset"] = pending["tag"], pending["asset"]
+                if app.get("url"):
+                    app["sha256"], app["state"] = pending["sha256"], pending["state"]
+                else:
+                    app["tag"], app["asset"] = pending["tag"], pending["asset"]
             elif os.path.exists(pending.get("file", "")):
                 app["pending"] = pending  # not installed yet
     return apps
@@ -282,6 +334,8 @@ def newer_built_in(app):
 def newer_release(app):
     if app.get("builtin"):
         return newer_built_in(app)
+    if app.get("url"):
+        return newer_link(app)
     release = api(f"/repos/{app['repo']}/releases/latest")
     if release.get("tag_name") == app["tag"]:
         return None
@@ -292,19 +346,30 @@ def newer_release(app):
 # ---------------------------------------------------------------------------- commands
 
 def remember(path, how, sandbox=None):
-    source = github_source(path)
-    if not source:
-        return 0
-    repo, tag = source
     asset = os.path.basename(path)
     asset = re.sub(r" \(\d+\)(\.[^.]+)$", r"\1", asset)  # "file (1).deb" from a second download
-    try:
-        tag = tag or tag_with_asset(repo, asset)
-    except Exception:
-        tag = None
-    if not tag:
-        return 0
-    app = {"repo": repo, "tag": tag, "asset": asset, "how": how, "added": int(time.time())}
+    source = github_source(path)
+    tag = None
+    if source:
+        repo, tag = source
+        try:
+            tag = tag or tag_with_asset(repo, asset)
+        except Exception:
+            tag = None
+    if tag:
+        app = {"repo": repo, "tag": tag, "asset": asset, "how": how, "added": int(time.time())}
+    else:
+        # not from a GitHub release: keep checking the link it was downloaded from
+        url = download_link(path)
+        if not url:
+            return 0
+        try:
+            state = link_state(url)
+        except Exception:
+            state = {}
+        app = {"url": url, "state": state, "sha256": sha256(path), "asset": asset, "how": how,
+               "added": int(time.time()), "checked": int(time.time()),
+               "name": f"{asset} ({urlparse(url).hostname})"}
     if how == "sandbox":
         app["sandbox"] = sandbox
         key = "sandbox:" + sandbox
@@ -333,8 +398,8 @@ def count():
     return 0
 
 
-def download(url, folder):
-    name = os.path.basename(urlparse(url).path)
+def download(url, folder, name=None):
+    name = os.path.basename(name or urlparse(url).path)
     target = os.path.join(folder, name)
     req = urllib.request.Request(url, headers={"User-Agent": "MC-OS-Update"})
     with urllib.request.urlopen(req, timeout=60) as r, open(target + ".part", "wb") as f:
@@ -353,16 +418,17 @@ def update():
     every = dict(apps, **built_in())
     if not every:
         return 0
-    print("## Checking programs from GitHub…", flush=True)
+    print("## Checking downloaded programs for updates…", flush=True)
     for key, app in every.items():
         label = app.get("name") or app["repo"].split("/")[1]
         try:
             found = newer_release(app)
         except Exception as err:
-            print(f"{label}: couldn't check GitHub ({err})", flush=True)
+            print(f"{label}: couldn't check for an update ({err})", flush=True)
             continue
         if not found:
-            print(f"{label}: up to date ({app.get('tag') or app.get('version')})", flush=True)
+            version = app.get("tag") or app.get("version")
+            print(f"{label}: up to date" + (f" ({version})" if version else ""), flush=True)
             continue
         release, asset = found
         print(f"## Updating {label} to {release['tag_name']}…", flush=True)
@@ -370,16 +436,28 @@ def update():
         shutil.rmtree(folder, ignore_errors=True)
         os.makedirs(folder)
         try:
-            file = download(asset["browser_download_url"], folder)
+            file = download(asset["browser_download_url"], folder, app["asset"] if app.get("url") else None)
         except Exception as err:
             print(f"{label}: download failed ({err})", flush=True)
             continue
+        if app.get("url"):
+            app["checked"] = int(time.time())
+            new_sha = sha256(file)
+            if new_sha == app.get("sha256"):  # the server only looked different
+                app["state"] = release["state"]
+                shutil.rmtree(folder, ignore_errors=True)
+                print(f"{label}: up to date", flush=True)
+                save(apps)
+                continue
 
         if app["how"] == "sandbox":
             r = subprocess.run(["/usr/bin/mcos-sandbox", "upgrade", app["sandbox"], file])
             shutil.rmtree(folder, ignore_errors=True)
             if r.returncode == 0:
-                app["tag"], app["asset"] = release["tag_name"], asset["name"]
+                if app.get("url"):
+                    app["sha256"], app["state"] = new_sha, release["state"]
+                else:
+                    app["tag"], app["asset"] = release["tag_name"], asset["name"]
                 print(f"{label}: updated to {release['tag_name']}", flush=True)
             else:
                 print(f"{label}: the update didn't work; the old version was kept", flush=True)
@@ -392,6 +470,8 @@ def update():
                                          capture_output=True, text=True).stdout
                 app["pending"] = {"tag": release["tag_name"], "asset": asset["name"],
                                   "version": version, "file": file}
+                if app.get("url"):
+                    app["pending"].update(sha256=new_sha, state=release["state"])
             print(f"@@ RPM {file}", flush=True)
         if key in apps:
             save(apps)

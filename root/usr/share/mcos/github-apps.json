@@ -1,4 +1,5 @@
 [
+  {"name": "MC-OS", "repo": "Kinggregv2/MCOS", "rpm": "mcos-core"},
   {"name": "MC-Browser", "repo": "Kinggregv2/MC-Browser", "rpm": "mcbrowser"},
   {"name": "Audio Nodes", "repo": "Kinggregv2/AppToMic", "rpm": "audionodes"},
   {"name": "ArtCraft", "repo": "storytold/craft-launcher", "rpm": "artcraft-launcher",

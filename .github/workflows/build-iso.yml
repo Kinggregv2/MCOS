@@ -7,6 +7,9 @@ on:
   schedule:
     - cron: "17 4 1 * *" # monthly, so the ISO ships recent Fedora updates
 
+permissions:
+  contents: write # publishing mcos-core as a release
+
 concurrency:
   group: build-iso
   cancel-in-progress: true
@@ -60,3 +63,19 @@ jobs:
           path: out-build/*.iso
           compression-level: 0
           retention-days: 30
+
+      # Only after the whole ISO built with it: MC-OS Update installs the newest of these
+      # releases on every MC-OS (see root/usr/share/mcos/github-apps.json).
+      - name: Publish MC-OS's own programs (mcos-core) for MC-OS Update
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f=$(ls mcos-repo/mcos-core-*.rpm)
+          v=$(basename "$f" .x86_64.rpm); v=${v#mcos-core-}
+          gh release create "core-$v" "$f" --target "$GITHUB_SHA" --latest \
+            --title "MC-OS core $v" \
+            --notes "MC-OS's own programs and settings at ${GITHUB_SHA::7}. MC-OS Update installs this by itself."
+          # keep the newest 10
+          gh release list --limit 100 --json tagName -q '.[].tagName' | grep '^core-' | tail -n +11 |
+            xargs -r -I{} gh release delete {} --yes --cleanup-tag

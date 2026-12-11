@@ -1,0 +1,72 @@
+#!/usr/bin/bash
+# Packs MC-OS's own programs and settings from root/ into one package, mcos-core, in
+# mcos-repo/ (installed on the ISO). The workflow also publishes it as a GitHub release
+# of this repository, where MC-OS Update finds it: a fix here reaches every MC-OS.
+# Runs in the Fedora build container, after .github/build-muvm.sh.
+set -euo pipefail
+dnf -y install rpm-build desktop-file-utils python3 >/dev/null
+
+# Nothing broken gets out: every script must at least parse.
+fail=0
+while IFS= read -r -d '' f; do
+    case $(head -c 100 "$f") in
+        '#!/usr/bin/python3'*) python3 -m py_compile "$f" 2>&1 || fail=1 ;;
+        '#!/usr/bin/bash'* | '#!/bin/bash'* | '#!/bin/sh'*) bash -n "$f" || fail=1 ;;
+    esac
+done < <(find root/usr/bin root/usr/libexec -maxdepth 1 -type f -print0)
+for f in root/usr/share/applications/mcos-*.desktop root/etc/xdg/autostart/mcos-*.desktop; do
+    desktop-file-validate "$f" || fail=1
+done
+python3 -c 'import json, sys; json.load(open(sys.argv[1]))' root/usr/share/mcos/github-apps.json || fail=1
+find root -name __pycache__ -prune -exec rm -rf {} +
+(( fail == 0 )) || { echo "mcos-core: a file above is broken; not packing it"; exit 1; }
+
+version=$(date -u +%Y%m%d.%H%M)
+stage=$(mktemp -d)
+cp -a root/usr "$stage/"
+mkdir -p "$stage/etc/xdg/autostart"
+cp -a root/etc/xdg/autostart/mcos-*.desktop "$stage/etc/xdg/autostart/"
+cp -a root/etc/xdg/mimeapps.list "$stage/etc/xdg/"
+
+files=$(cd "$stage" && find . -type f -o -type l | sed 's|^\.||' | grep -v '^/etc/xdg/mimeapps.list$' | sort)
+dirs="/usr/share/mcos
+/usr/share/plymouth/themes/mcos
+/usr/lib/mcos-sandbox
+/usr/libexec/mcos-sandbox"
+
+top=$(mktemp -d)
+mkdir -p "$top/SPECS"
+cat > "$top/SPECS/mcos-core.spec" <<SPEC
+Name:           mcos-core
+Version:        $version
+Release:        1
+Summary:        MC-OS's own programs and settings
+License:        GPL-3.0-or-later
+URL:            https://github.com/Kinggregv2/MCOS
+Requires:       python3-pyqt6
+AutoReqProv:    no
+
+%description
+MC-OS Update, Sandbox, Apps, Change Password, the sound settings watcher, the NVIDIA
+setup, the sandbox VM launcher and MC-OS's default settings. Updated by MC-OS Update.
+
+%global __os_install_post %{nil}
+%global debug_package %{nil}
+
+%install
+cp -a $stage/. %{buildroot}/
+
+%post
+update-mime-database /usr/share/mime >/dev/null 2>&1 || :
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || :
+systemctl daemon-reload >/dev/null 2>&1 || :
+
+%files
+%config /etc/xdg/mimeapps.list
+$(printf '%s\n' "$dirs" | sed 's/^/%dir /')
+$files
+SPEC
+rpmbuild -bb --define "_topdir $top" "$top/SPECS/mcos-core.spec"
+mkdir -p mcos-repo
+cp "$top"/RPMS/*/mcos-core-*.rpm mcos-repo/
+ls -l mcos-repo/mcos-core-*.rpm

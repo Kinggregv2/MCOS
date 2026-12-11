@@ -58,6 +58,7 @@
 		<!-- MC-OS Sandbox: other Linux packages run in their own small VM -->
 		<package name="podman"/>   <!-- builds each sandbox's files -->
 		<package name="muvm"/>     <!-- brings libkrun, its kernel and passt; MC-OS runs its patched build -->
+		<package name="mcos-core"/>  <!-- MC-OS's own programs (.github/build-mcos-core.sh), updated by MC-OS Update -->
 		<package name="fwupd"/>    <!-- firmware updates, done by MC-OS Update -->
 		<package name="tor"/>      <!-- "through Tor" internet for sandboxed apps -->
 		<package name="plasma-systemmonitor"/>  <!-- task manager: Ctrl+Shift+Esc, see root/etc/skel/.config/kglobalshortcutsrc -->

@@ -11,17 +11,22 @@
 # /usr/share/mcos/github-apps.json and updated the same way, from their newest release.
 #
 # Where a file came from is read from the download link that browsers and Dolphin
-# save on it (user.xdg.origin.url / user.xdg.referrer.url). Files that didn't come
+# save on it (user.xdg.origin.url / user.xdg.referrer.url), or else from the download
+# history of Firefox-based browsers such as MC-Browser. Files that didn't come
 # from a GitHub release are ignored. Runs as the user; .rpm files that were installed
 # normally are downloaded here and printed as "@@ RPM <file>" lines, for MC-OS
 # Update's admin helper to install.
 
+import configparser
+import glob
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from urllib.parse import parse_qs, unquote, urlparse
@@ -69,9 +74,59 @@ def xattr(path, name):
         return ""
 
 
+def firefox_profiles():
+    """Profile folders of Firefox-based browsers (MC-Browser, Firefox, LibreWolf…)."""
+    home = os.path.expanduser("~")
+    found = []
+    for ini in glob.glob(os.path.join(home, ".*", "profiles.ini")) + \
+            glob.glob(os.path.join(home, ".*", "*", "profiles.ini")) + \
+            glob.glob(os.path.join(home, ".config", "*", "*", "profiles.ini")):
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            parser.read(ini)
+        except configparser.Error:
+            continue
+        for section in parser.sections():
+            folder = parser[section].get("Path")
+            if not folder:
+                continue
+            if parser[section].get("IsRelative", "1") == "1":
+                folder = os.path.join(os.path.dirname(ini), folder)
+            if os.path.isfile(os.path.join(folder, "places.sqlite")):
+                found.append(folder)
+    return found
+
+
+def browser_history_url(path):
+    """Where a Firefox-based browser downloaded the file from (from its download history)."""
+    path = os.path.realpath(path)
+    for profile in firefox_profiles():
+        # the browser keeps its history locked while it runs: read a copy
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                for name in ("places.sqlite", "places.sqlite-wal"):
+                    if os.path.exists(os.path.join(profile, name)):
+                        shutil.copyfile(os.path.join(profile, name), os.path.join(tmp, name))
+                db = sqlite3.connect(os.path.join(tmp, "places.sqlite"))
+                rows = db.execute(
+                    "SELECT a.content, p.url FROM moz_annos a"
+                    " JOIN moz_anno_attributes n ON n.id = a.anno_attribute_id"
+                    " JOIN moz_places p ON p.id = a.place_id"
+                    " WHERE n.name = 'downloads/destinationFileURI'"
+                    " ORDER BY a.dateAdded DESC").fetchall()
+                db.close()
+            except (OSError, sqlite3.Error):
+                continue
+        for target, url in rows:
+            if target.startswith("file://") and os.path.realpath(unquote(target[7:])) == path:
+                return url
+    return ""
+
+
 def github_source(path):
     """(owner/repo, tag or None) if the file was downloaded from a GitHub release."""
-    for url in (xattr(path, "user.xdg.origin.url"), xattr(path, "user.xdg.referrer.url")):
+    for url in (xattr(path, "user.xdg.origin.url"), xattr(path, "user.xdg.referrer.url"),
+                browser_history_url(path)):
         if not url:
             continue
         u = urlparse(url)

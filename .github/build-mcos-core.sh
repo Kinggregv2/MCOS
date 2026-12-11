@@ -67,6 +67,10 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %triggerin -- fedora-logos, fedora-release-common, fedora-release-kde, fedora-release-identity-kde
 /usr/libexec/mcos-branding >/dev/null 2>&1 || :
 
+# new or updated Fedora wallpapers/backgrounds get the placeholder too
+%filetriggerin -- /usr/share/backgrounds /usr/share/wallpapers
+/usr/libexec/mcos-branding >/dev/null 2>&1 || :
+
 %files
 %config /etc/xdg/mimeapps.list
 $(printf '%s\n' "$dirs" | sed 's/^/%dir /')

@@ -8,8 +8,8 @@ PNG unless noted; transparent background where it says "icon".
 
 | # | What | Put it at | Size | Until then |
 |---|---|---|---|---|
-| 1 | Desktop wallpaper (also the lock screen, and the start/unlock screen when #2 is missing) | `root/usr/share/wallpapers/MCOS/contents/images/3840x2160.png` | 3840×2160 | Fedora's wallpaper |
-| 2 | Start/unlock screen wallpaper, if it should differ from the desktop's (where the drive password is typed) | `root/usr/share/plymouth/themes/mcos/background.png` | 3840×2160, keep the middle calm | #1, else KDE's "Next" |
+| 1 | Desktop wallpaper (also the lock screen, and the start/unlock screen when #2 is missing) | `root/usr/share/wallpapers/MCOS/contents/images/3840x2160.png` | 3840×2160 | Temporary Asset picture |
+| 2 | Start/unlock screen wallpaper, if it should differ from the desktop's (where the drive password is typed) | `root/usr/share/plymouth/themes/mcos/background.png` | 3840×2160, keep the middle calm | #1, else Temporary Asset picture |
 | 3 | "Updates available" tray icon (icon) | `root/usr/share/icons/hicolor/256x256/apps/mcos-update-available.png` | 256×256 | KDE's standard update icon |
 
 ## Nice to have
@@ -29,6 +29,10 @@ PNG unless noted; transparent background where it says "icon".
 |---|---|---|
 | MC OS Media Writer: screenshots of MC OS shown before downloading | Kinggregv2/MCOS-media-writer | none shown |
 | MC OS launcher: a version of its logo that shows on dark panels (the black "Launcher" text disappears there) | Kinggregv2/MCOS-launcher | current logo |
+
+Wherever base Fedora still has its own pictures (wallpapers, backgrounds), the Temporary
+Asset picture (`root/usr/share/mcos/temporary-asset.png`) is shown, stretched to fit; Fedora's
+logos are the MC OS logo.
 
 ## Done
 

@@ -122,15 +122,13 @@ PYEOF
 		done
 		printf '\n[Greeter][Wallpaper][org.kde.image][General]\nImage=file:///usr/share/wallpapers/MCOS/\n' >>/etc/xdg/kscreenlockerrc
 	fi
-	# start/unlock screen wallpaper: its own background.png, else the desktop's, else KDE's "Next"
+	# start/unlock screen wallpaper: its own background.png, else the desktop's, else the placeholder
 	theme=/usr/share/plymouth/themes/mcos
 	if [ ! -f "$theme/background.png" ] && [ -n "$mcos_wall" ] && [ "${mcos_wall##*.}" = png ]; then
 		cp "$mcos_wall" "$theme/background.png"
 	fi
 	if [ ! -f "$theme/background.png" ]; then
-		next=/usr/share/wallpapers/Next/contents/images/3840x2160.png
-		[ -f "$next" ] || next=$(ls /usr/share/wallpapers/Next/contents/images/*.png 2>/dev/null | sort -V | tail -n1)
-		[ -n "$next" ] && cp "$next" "$theme/background.png"
+		cp /usr/share/mcos/temporary-asset.png "$theme/background.png"
 	fi
 	plymouth-set-default-theme mcos
 	# MC OS's name and logo instead of Fedora's (installer, About this System, menus, ...)

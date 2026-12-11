@@ -11,6 +11,10 @@ import struct
 import subprocess
 
 ICONS = "/usr/share/icons/hicolor"
+# shown wherever Fedora's own pictures (wallpapers, backgrounds) would be, until MC OS has its own
+PLACEHOLDER = "/usr/share/mcos/temporary-asset.png"
+# Fedora's wallpaper/background packages (f45-backgrounds-kde, desktop-backgrounds-compat, ...)
+BACKGROUND_PACKAGES = re.compile(r"^(f\d+-backgrounds.*|fedora-.*backgrounds.*|desktop-backgrounds.*|fedora-workstation-backgrounds.*)$")
 SIZES = (16, 22, 24, 32, 48, 64, 128, 256, 512)
 
 
@@ -43,7 +47,8 @@ def svg_size(path):
     return (float(box.group(1)), float(box.group(2))) if box else (256.0, 256.0)
 
 
-def replace(path):
+def replace(path, source=None):
+    """Fedora's picture at `path` becomes `source` (default: the MC OS logo) stretched to its size."""
     real = os.path.realpath(path)
     if not os.path.isfile(real):
         return
@@ -51,7 +56,7 @@ def replace(path):
         size = png_size(real)
         if not size:
             return
-        src = logo_png(max(size))
+        src = source or logo_png(max(size))
         try:  # exactly Fedora's size: the logo is stretched to fill it
             from PIL import Image
             Image.open(src).convert("RGBA").resize(size, Image.LANCZOS).save(real)
@@ -60,7 +65,7 @@ def replace(path):
                 b.write(a.read())
     elif real.endswith(".svg"):
         w, h = svg_size(real) or (256.0, 256.0)
-        data = base64.b64encode(open(logo_png(int(max(w, h))), "rb").read()).decode()
+        data = base64.b64encode(open(source or logo_png(int(max(w, h))), "rb").read()).decode()
         with open(real, "w") as f:  # the logo stretched to fill it
             f.write(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
                     f'width="{w:g}" height="{h:g}" viewBox="0 0 {w:g} {h:g}">'
@@ -82,6 +87,35 @@ def logo_files():
     files += glob.glob("/usr/share/cockpit/branding/fedora*/*")
     skip = re.compile(r"(background|wallpaper|/backgrounds/)", re.I)
     return sorted({f for f in files if f.endswith((".png", ".svg")) and not skip.search(f)})
+
+
+def background_files():
+    """Every picture of Fedora's wallpaper/background packages."""
+    try:
+        names = subprocess.run(["rpm", "-qa", "--qf", "%{NAME}\\n"], capture_output=True, text=True).stdout.split()
+    except OSError:
+        return []
+    files = []
+    for name in names:
+        if BACKGROUND_PACKAGES.match(name):
+            files += subprocess.run(["rpm", "-ql", name], capture_output=True, text=True).stdout.split()
+    return sorted({f for f in files if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".jxl", ".svg"))})
+
+
+def replace_picture(path, source):
+    """Like replace(), for any picture format (wallpapers come as JPEG, WebP, JPEG XL, ...)."""
+    real = os.path.realpath(path)
+    if not os.path.isfile(real) or real.endswith((".png", ".svg")):
+        return replace(path, source)
+    from PIL import Image
+    try:
+        size = Image.open(real).size
+    except Exception:
+        size = (3840, 2160)  # a format Pillow can't read (JPEG XL): the usual wallpaper size
+    picture = Image.open(source).convert("RGB").resize(size, Image.LANCZOS)
+    kind = {".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}.get(os.path.splitext(real)[1].lower(), "PNG")
+    with open(real, "wb") as f:  # (Qt recognises the format by its content, whatever the name)
+        picture.save(f, kind)
 
 
 def os_release():
@@ -106,6 +140,12 @@ def main():
             replace(f)
         except OSError:
             pass
+    if os.path.isfile(PLACEHOLDER):
+        for f in background_files():
+            try:
+                replace_picture(f, PLACEHOLDER)
+            except (OSError, ImportError):
+                pass
     os_release()
     subprocess.run(["gtk-update-icon-cache", "-f", "-q", ICONS], stderr=subprocess.DEVNULL, check=False)
 

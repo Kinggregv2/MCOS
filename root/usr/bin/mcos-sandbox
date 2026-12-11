@@ -472,7 +472,7 @@ class Worker(QDialog):
     def __init__(self, title, script, env=None):
         super().__init__()
         self.setWindowTitle(title)
-        self.setWindowIcon(QIcon.fromTheme("security-high"))
+        self.setWindowIcon(QIcon.fromTheme("mcos-sandbox", QIcon.fromTheme("security-high")))
         self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
         self.step = QLabel("Starting…")
@@ -531,7 +531,7 @@ class AskDialog(QDialog):
     def __init__(self, path, kind):
         super().__init__()
         self.setWindowTitle("Open " + os.path.basename(path))
-        self.setWindowIcon(QIcon.fromTheme("security-high"))
+        self.setWindowIcon(QIcon.fromTheme("mcos-sandbox", QIcon.fromTheme("security-high")))
         self.setMinimumWidth(480)
         self.choice = None
         layout = QVBoxLayout(self)
@@ -555,7 +555,7 @@ class AskDialog(QDialog):
             layout.addWidget(radio)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        sandbox = QPushButton(QIcon.fromTheme("security-high"), "Open in sandbox")
+        sandbox = QPushButton(QIcon.fromTheme("mcos-sandbox", QIcon.fromTheme("security-high")), "Open in sandbox")
         buttons.addButton(sandbox, QDialogButtonBox.ButtonRole.AcceptRole)
         sandbox.clicked.connect(lambda: self.pick("sandbox"))
         if kind == "rpm":

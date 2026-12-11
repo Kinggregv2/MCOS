@@ -77,7 +77,7 @@ class AppsWindow(QDialog):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.setWindowIcon(QIcon.fromTheme("system-software-install"))
+        self.setWindowIcon(QIcon.fromTheme("mcos-apps", QIcon.fromTheme("system-software-install")))
         self.resize(620, 560)
         self.app_boxes = {}
         self.group_boxes = []

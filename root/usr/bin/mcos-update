@@ -22,7 +22,7 @@ import subprocess
 import sys
 import urllib.request
 
-from PyQt6.QtCore import QProcess, QTimer
+from PyQt6.QtCore import QProcess, QTimer, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtGui import QAction, QIcon, QFont
 from PyQt6.QtWidgets import (
@@ -51,6 +51,10 @@ def providers():
 # Raised by the MC-OS maintainers once a new MC-OS version is tested.
 VERSION_URL = "https://raw.githubusercontent.com/Kinggregv2/MCOS/main/version.json"
 CHECK_EVERY_MS = 6 * 60 * 60 * 1000  # 6 hours
+# After the very first login, everything is updated once by itself (the ISO can be weeks old).
+FIRST_UPDATE_DONE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
+                                 "mcos", "first-update-done")
+FIRST_UPDATE_POLL_MS = 15 * 1000
 FIRST_CHECK_MS = 5 * 60 * 1000       # 5 minutes after login
 
 
@@ -86,6 +90,8 @@ def newest_mcos_fedora():
 
 class UpdateDialog(QDialog):
     """Shows the update running and its output."""
+
+    finished_ok = pyqtSignal()  # the whole update worked
 
     def __init__(self, args, title):
         super().__init__()
@@ -174,6 +180,7 @@ class UpdateDialog(QDialog):
         self.bar.setRange(0, 1); self.bar.setValue(1)
         self.close_btn.setEnabled(True)
         if code == 0:
+            self.finished_ok.emit()
             if self.upgrade_ready:
                 self.status.setText("The new MC-OS is ready. Restart to install it.")
             else:
@@ -191,6 +198,46 @@ class UpdateDialog(QDialog):
             e.ignore()  # don't stop an update halfway
         else:
             super().closeEvent(e)
+
+
+def live_session():
+    try:
+        return "rd.live.image" in open("/proc/cmdline").read()
+    except OSError:
+        return False
+
+
+def online():
+    """Whether NetworkManager says the internet is reachable."""
+    try:
+        r = subprocess.run(["nmcli", "-t", "networking", "connectivity"], capture_output=True, text=True, timeout=20)
+        return r.stdout.strip() == "full"
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def installing_apps():
+    """Whether MC-OS Apps (shown at the first login too) is open or installing."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        if any(a.endswith((b"/mcos-apps", b"/mcos-apps-helper")) for a in args[:2]):
+            return True
+    return False
+
+
+def first_update_needed():
+    return not os.path.exists(FIRST_UPDATE_DONE) and not live_session()
+
+
+def mark_first_update_done():
+    os.makedirs(os.path.dirname(FIRST_UPDATE_DONE), exist_ok=True)
+    open(FIRST_UPDATE_DONE, "w").close()
 
 
 class Tray:
@@ -219,6 +266,10 @@ class Tray:
 
         self.checker = None
         QTimer.singleShot(FIRST_CHECK_MS, self.check)
+        if first_update_needed():
+            self.first_timer = QTimer()
+            self.first_timer.timeout.connect(self.try_first_update)
+            self.first_timer.start(FIRST_UPDATE_POLL_MS)
         self.timer = QTimer(); self.timer.timeout.connect(self.check); self.timer.start(CHECK_EVERY_MS)
 
     def clicked(self, reason):
@@ -273,13 +324,23 @@ class Tray:
             self.tray.setToolTip(f"{APP_NAME}: everything is up to date")
 
     # --- updating -------------------------------------------------------
-    def update_everything(self):
+    def try_first_update(self):
+        """First login: once online and MC-OS Apps is done, update everything by itself."""
+        if self.dialog and self.dialog.isVisible():
+            return
+        if installing_apps() or not online():
+            return
+        self.first_timer.stop()
+        self.update_everything("Getting everything up to date for the first time…")
+        self.dialog.finished_ok.connect(mark_first_update_done)
+
+    def update_everything(self, title="Updating everything…"):
         if self.dialog and self.dialog.isVisible():
             self.dialog.raise_(); return
         # The user's own Flatpak apps don't need admin rights.
         subprocess.Popen(["flatpak", "update", "--user", "-y", "--noninteractive"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.dialog = UpdateDialog(["update"], "Updating everything…")
+        self.dialog = UpdateDialog(["update"], title)
         self.dialog.finished.connect(lambda *_: self.check())
         self.dialog.show()
 
@@ -320,6 +381,7 @@ def main():
     if not QSystemTrayIcon.isSystemTrayAvailable():
         # Opened from the app menu without a tray: just run the update.
         d = UpdateDialog(["update"], "Updating everything…")
+        d.finished_ok.connect(mark_first_update_done)
         d.show()
         app.setQuitOnLastWindowClosed(True)
         sys.exit(app.exec())

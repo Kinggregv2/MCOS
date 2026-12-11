@@ -85,6 +85,11 @@ def logo_files():
     installer = re.compile(r"(logo|header|sidebar|topbar|banner|brand|fedora)", re.I)
     files += [f for f in glob.glob("/usr/share/anaconda/pixmaps/**/*", recursive=True) if installer.search(f)]
     files += glob.glob("/usr/share/cockpit/branding/fedora*/*")
+    # icons named after Fedora or its installer, from any package ("Install to Hard Drive", ...)
+    named = re.compile(r"(fedora|anaconda|liveinst)", re.I)
+    for base in ("/usr/share/icons", "/usr/share/pixmaps"):
+        files += [f for f in glob.glob(f"{base}/**/*", recursive=True)
+                  if named.search(os.path.basename(f)) and "mcos" not in os.path.basename(f)]
     skip = re.compile(r"(background|wallpaper|/backgrounds/)", re.I)
     return sorted({f for f in files if f.endswith((".png", ".svg")) and not skip.search(f)})
 

@@ -5,6 +5,7 @@
 #   background.png  fills the whole screen (cropped to fit, like a wallpaper)
 #   logo.png        shown above the password box
 #   box.png         the password box, drawn behind the typed dots
+#                   (without it: field.png, a plain white field; dots: dot.png)
 
 TEXT_FONT = "Sans 13";
 SMALL_FONT = "Sans 10";
@@ -32,6 +33,9 @@ if (bg_image) {
 # --- password box -------------------------------------------------------------
 logo_image = Image("logo.png");
 box_image = Image("box.png");
+if (!box_image) box_image = Image("field.png");
+dot_image = Image("dot.png");
+DOT_GAP = 18;
 if (box_image) {
     box_w = box_image.GetWidth();
     box_h = box_image.GetHeight();
@@ -63,7 +67,9 @@ fun set_prompt_visible(visible) {
     logo_sprite.SetOpacity(opacity);
     box_sprite.SetOpacity(opacity);
     title_sprite.SetOpacity(opacity);
-    dots_sprite.SetOpacity(opacity);
+    for (i = 0; i < 64; i++) {
+        if (global.dot_sprites[i] && !visible) global.dot_sprites[i].SetOpacity(0);
+    }
     hint_sprite.SetOpacity(opacity);
 }
 set_prompt_visible(0);
@@ -88,16 +94,21 @@ fun show_password(prompt, bullets) {
 
     place_centered(title_sprite, Image.Text("Enter your password", 1, 1, 1, 1, TEXT_FONT), box_y - 34);
 
-    dots = "";
-    for (i = 0; i < bullets && i < 32; i++) dots += "•";
-    if (dots == "") dots = " ";
-    if (box_image) {
-        dots_image = Image.Text(dots, 0.1, 0.1, 0.12, 1, TEXT_FONT);
-    } else {
-        dots_image = Image.Text(dots, 1, 1, 1, 1, TEXT_FONT);
+    # one dot per typed character, centred in the field (as many as fit)
+    max_dots = Math.Int((box_w - 24) / DOT_GAP);
+    shown = bullets;
+    if (shown > max_dots) shown = max_dots;
+    first_x = center_x - (shown * DOT_GAP - (DOT_GAP - dot_image.GetWidth())) / 2;
+    dot_y = box_y + (box_h - dot_image.GetHeight()) / 2;
+    for (i = 0; i < 64; i++) {
+        if (!global.dot_sprites[i]) global.dot_sprites[i] = Sprite(dot_image);
+        if (i < shown) {
+            global.dot_sprites[i].SetPosition(first_x + i * DOT_GAP, dot_y, 20);
+            global.dot_sprites[i].SetOpacity(1);
+        } else {
+            global.dot_sprites[i].SetOpacity(0);
+        }
     }
-    dots_sprite.SetImage(dots_image);
-    dots_sprite.SetPosition(center_x - dots_image.GetWidth() / 2, box_y + (box_h - dots_image.GetHeight()) / 2, 20);
 
     if (global.attempts > 0) {
         place_centered(hint_sprite, Image.Text("Wrong password, try again", 1, 0.55, 0.55, 1, SMALL_FONT), box_y + box_h + 14);

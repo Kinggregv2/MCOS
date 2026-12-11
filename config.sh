@@ -108,10 +108,16 @@ PYEOF
 	# MC-OS Sandbox's file type for Arch packages
 	update-mime-database /usr/share/mime
 	# the start/unlock screen with the MC-OS look (art in its theme folder)
+	# start/unlock screen wallpaper: the user's background.png, else KDE's own "Next" wallpaper
+	theme=/usr/share/plymouth/themes/mcos
+	if [ ! -f "$theme/background.png" ]; then
+		next=/usr/share/wallpapers/Next/contents/images/3840x2160.png
+		[ -f "$next" ] || next=$(ls /usr/share/wallpapers/Next/contents/images/*.png 2>/dev/null | sort -V | tail -n1)
+		[ -n "$next" ] && cp "$next" "$theme/background.png"
+	fi
 	plymouth-set-default-theme mcos
-	# the MC-OS logo as the system's logo (KDE's "About this System", ...)
-	sed -i '/^LOGO=/d' /usr/lib/os-release && echo 'LOGO=mcos' >>/usr/lib/os-release
-	gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || :
+	# MC OS's name and logo instead of Fedora's (installer, About this System, menus, ...)
+	/usr/libexec/mcos-branding
 	# KDE's Users page changes only the login password, which would leave the
 	# drive on the old one: hide it; MC-OS "Change Password" changes both
 	printf '\n[KDE Control Module Restrictions]\nkcm_users=false\n' >>/etc/xdg/kdeglobals

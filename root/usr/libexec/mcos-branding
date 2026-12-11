@@ -1,0 +1,116 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS branding: puts MC OS's name and logo where Fedora's are. Run as root at the ISO
+# build and again by mcos-core whenever a Fedora package that brings them back is updated
+# (fedora-logos, fedora-release*), so updates never bring the Fedora branding back.
+import base64
+import glob
+import os
+import re
+import struct
+import subprocess
+
+ICONS = "/usr/share/icons/hicolor"
+SIZES = (16, 22, 24, 32, 48, 64, 128, 256, 512)
+
+
+def logo_png(size):
+    """Path of the MC OS logo at the nearest size at or above `size`."""
+    for s in SIZES:
+        if s >= size:
+            return f"{ICONS}/{s}x{s}/apps/mcos.png"
+    return f"{ICONS}/512x512/apps/mcos.png"
+
+
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return struct.unpack(">II", head[16:24])
+
+
+def svg_size(path):
+    try:
+        text = open(path, errors="replace").read(4000)
+    except OSError:
+        return None
+    w = re.search(r'\bwidth="([\d.]+)', text)
+    h = re.search(r'\bheight="([\d.]+)', text)
+    if w and h:
+        return float(w.group(1)), float(h.group(1))
+    box = re.search(r'viewBox="[\d.\s-]*?([\d.]+)\s+([\d.]+)"', text)
+    return (float(box.group(1)), float(box.group(2))) if box else (256.0, 256.0)
+
+
+def replace(path):
+    real = os.path.realpath(path)
+    if not os.path.isfile(real):
+        return
+    if real.endswith(".png"):
+        size = png_size(real)
+        if not size:
+            return
+        src = logo_png(max(size))
+        try:  # same size as Fedora's, the logo centred in it
+            from PIL import Image
+            w, h = size
+            side = min(w, h)
+            canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            logo = Image.open(src).convert("RGBA").resize((side, side), Image.LANCZOS)
+            canvas.paste(logo, ((w - side) // 2, (h - side) // 2), logo)
+            canvas.save(real)
+        except ImportError:
+            with open(src, "rb") as a, open(real, "wb") as b:
+                b.write(a.read())
+    elif real.endswith(".svg"):
+        w, h = svg_size(real) or (256.0, 256.0)
+        side = min(w, h)
+        data = base64.b64encode(open(logo_png(int(max(w, h))), "rb").read()).decode()
+        with open(real, "w") as f:
+            f.write(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                    f'width="{w:g}" height="{h:g}" viewBox="0 0 {w:g} {h:g}">'
+                    f'<image x="{(w - side) / 2:g}" y="{(h - side) / 2:g}" width="{side:g}" height="{side:g}" '
+                    f'xlink:href="data:image/png;base64,{data}"/></svg>\n')
+
+
+def logo_files():
+    """Fedora's logo images (not its wallpapers)."""
+    try:
+        files = subprocess.run(["rpm", "-ql", "fedora-logos"], capture_output=True, text=True).stdout.split()
+    except OSError:
+        files = []
+    files += glob.glob("/usr/share/anaconda/pixmaps/*logo*") + glob.glob("/usr/share/cockpit/branding/fedora*/*")
+    keep = re.compile(r"(logo|start-here|watermark|fedora|anaconda_header|sidebar)", re.I)
+    skip = re.compile(r"(background|wallpaper|/backgrounds/)", re.I)
+    return sorted({f for f in files if f.endswith((".png", ".svg")) and keep.search(f) and not skip.search(f)})
+
+
+def os_release():
+    path = os.path.realpath("/usr/lib/os-release")
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return
+    values = {"NAME": '"MC OS"', "PRETTY_NAME": '"MC OS"', "LOGO": "mcos", "DEFAULT_HOSTNAME": '"mcos"',
+              "HOME_URL": '"https://github.com/Kinggregv2/MCOS"',
+              "BUG_REPORT_URL": '"https://github.com/Kinggregv2/MCOS/issues"'}
+    out = [l for l in lines if l.split("=", 1)[0] not in values and not l.startswith(("SUPPORT_URL=",
+                                                                                     "DOCUMENTATION_URL="))]
+    out += [f"{k}={v}" for k, v in values.items()]
+    with open(path, "w") as f:
+        f.write("\n".join(out) + "\n")
+
+
+def main():
+    for f in logo_files():
+        try:
+            replace(f)
+        except OSError:
+            pass
+    os_release()
+    subprocess.run(["gtk-update-icon-cache", "-f", "-q", ICONS], stderr=subprocess.DEVNULL, check=False)
+
+
+if __name__ == "__main__":
+    main()

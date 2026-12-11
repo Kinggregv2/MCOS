@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Open in sandbox
+Comment=Run programs made for other Linux systems (.deb, Arch) sealed off from the rest of the computer
+Exec=/usr/bin/mcos-sandbox open %f
+Icon=security-high
+NoDisplay=true
+MimeType=application/vnd.debian.binary-package;application/x-deb;application/x-mcos-arch-package;

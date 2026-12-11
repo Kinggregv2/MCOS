@@ -1,4 +1,8 @@
 [Default Applications]
+# MC-OS: packages for other Linux systems open in MC-OS Sandbox
+application/vnd.debian.binary-package=mcos-sandbox.desktop;
+application/x-deb=mcos-sandbox.desktop;
+application/x-mcos-arch-package=mcos-sandbox.desktop;
 video/mp4=org.videolan.VLC.desktop;vlc.desktop;
 video/x-matroska=org.videolan.VLC.desktop;vlc.desktop;
 video/webm=org.videolan.VLC.desktop;vlc.desktop;

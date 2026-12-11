@@ -54,6 +54,7 @@
 		<!-- Apps added -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
 		<package name="audionodes"/>  <!-- Audio Nodes, from its GitHub release (mcos-repo) -->
+		<package name="podman"/>  <!-- MC-OS Sandbox: .deb and Arch packages run in containers -->
 		<package name="plasma-systemmonitor"/>  <!-- task manager: Ctrl+Shift+Esc, see root/etc/skel/.config/kglobalshortcutsrc -->
 
 		<!-- Media: VLC replaces the players; no paint app -->

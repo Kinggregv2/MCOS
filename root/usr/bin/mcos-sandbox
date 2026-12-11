@@ -1,0 +1,386 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS Sandbox: runs programs packaged for other Linux systems (.deb for
+# Debian/Ubuntu, .pkg.tar.* for Arch) in a sealed-off container, so they can't
+# touch the rest of the computer.
+#
+#   mcos-sandbox open <package file>    double-click handler: ask, install, open
+#   mcos-sandbox launch <app id>        start an installed sandboxed app
+#   mcos-sandbox remove <app id>        uninstall it from its sandbox
+#
+# Each kind of package gets one container image (Ubuntu or Arch), downloaded the
+# first time it is needed. Apps in it see only:
+#   - their own home folder, ~/.local/share/mcos-sandbox/home/<kind> (not the user's files)
+#   - the screen (Wayland, and X11 for older apps), sound (PipeWire) and the graphics card
+#   - the internet
+# They do not see the user's home folder, other programs, the session bus or the system.
+
+import configparser
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from PyQt6.QtCore import QProcess, QProcessEnvironment, Qt
+from PyQt6.QtGui import QIcon
+from PyQt6.QtWidgets import (
+    QApplication, QDialog, QDialogButtonBox, QLabel, QMessageBox, QPlainTextEdit,
+    QProgressBar, QVBoxLayout,
+)
+
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "mcos-sandbox")
+APPS_DIR = os.path.join(DATA, "apps")
+ICONS_DIR = os.path.join(DATA, "icons")
+MENU_DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "applications")
+
+MESSAGE = ("This program can only be opened through sandboxing due to unsupported installation media.")
+
+# What each kind of package needs. Commands run inside the container as its root
+# (which is still just this user outside it). $PKGFILE is the package, $NAME its name.
+KINDS = {
+    "deb": {
+        "label": "Debian/Ubuntu",
+        "base": "docker.io/library/ubuntu:24.04",
+        "install": 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "$PKGFILE"',
+        "name": 'dpkg-deb -f "$PKGFILE" Package',
+        "files": 'dpkg -L "$NAME"',
+        "remove": 'DEBIAN_FRONTEND=noninteractive apt-get remove -y "$NAME"',
+    },
+    "arch": {
+        "label": "Arch",
+        "base": "docker.io/library/archlinux:latest",
+        "install": ('if [ ! -e /etc/mcos-ready ]; then sed -i "s/^CheckSpace/#CheckSpace/" /etc/pacman.conf;'
+                    ' pacman-key --init && pacman-key --populate archlinux && touch /etc/mcos-ready; fi;'
+                    ' pacman -Syu --noconfirm && pacman -U --noconfirm "$PKGFILE"'),
+        "name": 'pacman -Qp "$PKGFILE" | cut -d" " -f1',
+        "files": 'pacman -Qlq "$NAME"',
+        "remove": 'pacman -Rns --noconfirm "$NAME"',
+    },
+}
+
+# Copies the package's app-menu entries and their icons out to /work/out.
+EXPORT = r'''
+set -e
+NAME=$({name}); echo "$NAME" > /work/out/name
+{files} | grep '^/usr/share/applications/.*\.desktop$' | while read -r f; do cp "$f" /work/out/; done
+mkdir -p /work/out/icons
+for d in /work/out/*.desktop; do
+    [ -e "$d" ] || continue
+    icon=$(sed -n 's/^Icon=//p' "$d" | head -n1)
+    [ -n "$icon" ] || continue
+    case "$icon" in
+        /*) src=$icon ;;
+        *) src=$(find /usr/share/icons/hicolor /usr/share/pixmaps \( -name "$icon.png" -o -name "$icon.svg" -o -name "$icon.xpm" \) 2>/dev/null | sort -V | tail -n1) ;;
+    esac
+    if [ -n "$src" ] && [ -f "$src" ]; then cp "$src" "/work/out/icons/$(basename "$d" .desktop).${{src##*.}}"; fi
+done
+'''
+
+
+def kind_of(path):
+    name = os.path.basename(path).lower()
+    if name.endswith(".deb"):
+        return "deb"
+    if ".pkg.tar" in name:
+        return "arch"
+    return None
+
+
+def image(kind):
+    return f"localhost/mcos-sandbox-{kind}"
+
+
+def install_script(kind):
+    k = KINDS[kind]
+    img = image(kind)
+    box = f"mcos-sandbox-install-{kind}"
+    export = EXPORT.format(name=k["name"], files=k["files"])
+    return f'''set -euo pipefail
+if ! podman image exists {img}; then
+    echo "## Downloading the {k['label']} sandbox (only the first time)…"
+    podman pull {k['base']}
+    podman tag {k['base']} {img}
+fi
+echo "## Installing the program in the sandbox…"
+podman rm -f {box} >/dev/null 2>&1 || true
+podman run --name {box} --security-opt label=disable -v "$WORK:/work" -e PKGFILE="/work/$PKGNAME" \\
+    {img} sh -c {shlex.quote(k["install"])}
+podman commit -q {box} {img} >/dev/null
+podman rm -f {box} >/dev/null
+echo "## Adding it to the app menu…"
+podman run --rm --security-opt label=disable -v "$WORK:/work" -e PKGFILE="/work/$PKGNAME" \\
+    {img} sh -c {shlex.quote(export)}
+'''
+
+
+def remove_script(kind, package):
+    k = KINDS[kind]
+    img = image(kind)
+    box = f"mcos-sandbox-remove-{kind}"
+    return f'''set -euo pipefail
+podman rm -f {box} >/dev/null 2>&1 || true
+podman run --name {box} --security-opt label=disable -e NAME={shlex.quote(package)} \\
+    {img} sh -c {shlex.quote(k["remove"])}
+podman commit -q {box} {img} >/dev/null
+podman rm -f {box} >/dev/null
+'''
+
+
+def exec_command(exec_line):
+    """The Exec= line of a .desktop file as a list, without %f/%U/... codes."""
+    try:
+        parts = shlex.split(exec_line)
+    except ValueError:
+        return []
+    out = []
+    for part in parts:
+        if len(part) == 2 and part[0] == "%":
+            continue  # files from outside can't be handed in: the sandbox can't see them
+        out.append(part.replace("%%", "%"))
+    return out
+
+
+def read_desktop(path):
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str
+    try:
+        parser.read(path, encoding="utf-8")
+        return dict(parser["Desktop Entry"])
+    except (configparser.Error, KeyError, UnicodeDecodeError):
+        return None
+
+
+def add_to_menu(kind, out_dir):
+    """Turn the package's menu entries into "(sandboxed)" launchers. Returns their app ids."""
+    os.makedirs(APPS_DIR, exist_ok=True)
+    os.makedirs(ICONS_DIR, exist_ok=True)
+    os.makedirs(MENU_DIR, exist_ok=True)
+    with open(os.path.join(out_dir, "name")) as f:
+        package = f.read().strip()
+    ids = []
+    for entry in sorted(os.listdir(out_dir)):
+        if not entry.endswith(".desktop"):
+            continue
+        desktop = read_desktop(os.path.join(out_dir, entry))
+        if not desktop or desktop.get("Type", "Application") != "Application":
+            continue
+        if desktop.get("NoDisplay") == "true" or desktop.get("Hidden") == "true":
+            continue
+        command = exec_command(desktop.get("Exec", ""))
+        if not command:
+            continue
+        stem = entry[:-len(".desktop")]
+        app_id = f"{kind}-{stem}"
+
+        icon = "application-x-executable"
+        for icon_file in os.listdir(os.path.join(out_dir, "icons")):
+            if icon_file.rsplit(".", 1)[0] == stem:
+                icon = os.path.join(ICONS_DIR, f"{app_id}.{icon_file.rsplit('.', 1)[1]}")
+                shutil.copyfile(os.path.join(out_dir, "icons", icon_file), icon)
+
+        name = desktop.get("Name", stem)
+        with open(os.path.join(APPS_DIR, app_id + ".json"), "w") as f:
+            json.dump({"kind": kind, "package": package, "name": name, "command": command}, f)
+        with open(os.path.join(MENU_DIR, f"mcos-sandbox-{app_id}.desktop"), "w") as f:
+            f.write("[Desktop Entry]\nType=Application\n"
+                    f"Name={name} (sandboxed)\n"
+                    f"Comment={desktop.get('Comment', '')}\n"
+                    f"Icon={icon}\n"
+                    f"Exec=/usr/bin/mcos-sandbox launch {app_id}\n"
+                    f"Categories={desktop.get('Categories', 'Utility;')}\n"
+                    "Actions=remove;\n\n"
+                    "[Desktop Action remove]\n"
+                    "Name=Uninstall\n"
+                    f"Exec=/usr/bin/mcos-sandbox remove {app_id}\n")
+        ids.append(app_id)
+    refresh_menu()
+    return ids
+
+
+def refresh_menu():
+    try:
+        subprocess.run(["update-desktop-database", MENU_DIR], stderr=subprocess.DEVNULL, check=False)
+    except OSError:
+        pass  # the menu notices the change by itself, just a little later
+
+
+def launch(app_id):
+    with open(os.path.join(APPS_DIR, app_id + ".json")) as f:
+        app = json.load(f)
+    kind = app["kind"]
+    home = os.path.join(DATA, "home", kind)
+    os.makedirs(home, exist_ok=True)
+    uid, gid = os.getuid(), os.getgid()
+    run_dir = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{uid}")
+
+    args = ["podman", "run", "--rm", "--security-opt", "label=disable",
+            "--userns=keep-id", f"--user={uid}:{gid}",
+            "-v", f"{home}:/home/sandbox", "-e", "HOME=/home/sandbox", "-w", "/home/sandbox",
+            "--tmpfs", f"/tmp/run:rw,mode=0700,uid={uid},gid={gid}", "-e", "XDG_RUNTIME_DIR=/tmp/run",
+            "--shm-size=2g", "-e", "ELECTRON_OZONE_PLATFORM_HINT=auto"]
+    wayland = os.environ.get("WAYLAND_DISPLAY")
+    if wayland and os.path.exists(os.path.join(run_dir, wayland)):
+        args += ["-v", f"{os.path.join(run_dir, wayland)}:/tmp/run/wayland-0", "-e", "WAYLAND_DISPLAY=wayland-0"]
+    if os.path.exists(os.path.join(run_dir, "pipewire-0")):
+        args += ["-v", f"{run_dir}/pipewire-0:/tmp/run/pipewire-0"]
+    if os.path.exists(os.path.join(run_dir, "pulse/native")):
+        args += ["-v", f"{run_dir}/pulse/native:/tmp/run/pulse/native", "-e", "PULSE_SERVER=unix:/tmp/run/pulse/native"]
+    # X11 for apps that can't use Wayland (in a Wayland session this only reaches other X11 apps)
+    if os.environ.get("DISPLAY") and os.path.isdir("/tmp/.X11-unix"):
+        args += ["-v", "/tmp/.X11-unix:/tmp/.X11-unix:ro", "-e", f"DISPLAY={os.environ['DISPLAY']}"]
+        xauth = os.environ.get("XAUTHORITY")
+        if xauth and os.path.exists(xauth):
+            args += ["-v", f"{xauth}:/tmp/xauthority:ro", "-e", "XAUTHORITY=/tmp/xauthority"]
+    if os.path.exists("/dev/dri"):
+        args += ["--device", "/dev/dri"]
+    args += [image(kind)] + app["command"]
+    subprocess.Popen(args, start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class Worker(QDialog):
+    """Runs a script with a progress bar; '## ' lines become the visible step."""
+
+    def __init__(self, title, script, env=None):
+        super().__init__()
+        self.setWindowTitle(title)
+        self.setWindowIcon(QIcon.fromTheme("security-high"))
+        self.setMinimumWidth(520)
+        layout = QVBoxLayout(self)
+        self.step = QLabel("Starting…")
+        layout.addWidget(self.step)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)
+        layout.addWidget(self.bar)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(2000)
+        self.log.setVisible(False)
+        layout.addWidget(self.log)
+        self.buttons = QDialogButtonBox()
+        self.details = self.buttons.addButton("Details", QDialogButtonBox.ButtonRole.ActionRole)
+        self.details.clicked.connect(lambda: self.log.setVisible(not self.log.isVisible()))
+        layout.addWidget(self.buttons)
+
+        self.ok = False
+        self.process = QProcess(self)
+        self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        if env:
+            penv = QProcessEnvironment.systemEnvironment()
+            for key, value in env.items():
+                penv.insert(key, value)
+            self.process.setProcessEnvironment(penv)
+        self.process.readyReadStandardOutput.connect(self.read)
+        self.process.finished.connect(self.finished)
+        self.process.start("bash", ["-c", script])
+
+    def read(self):
+        for line in bytes(self.process.readAllStandardOutput()).decode(errors="replace").splitlines():
+            if line.startswith("## "):
+                self.step.setText(line[3:])
+            self.log.appendPlainText(line)
+
+    def finished(self, code, _status):
+        self.ok = code == 0
+        self.bar.setRange(0, 1)
+        self.bar.setValue(1)
+        if self.ok:
+            self.accept()
+        else:
+            self.step.setText("That didn't work. Details shows what went wrong.")
+            self.log.setVisible(True)
+            self.buttons.addButton(QDialogButtonBox.StandardButton.Close).clicked.connect(self.reject)
+
+    def reject(self):
+        if self.process.state() == QProcess.ProcessState.NotRunning:
+            super().reject()
+
+
+def ask(path):
+    box = QMessageBox()
+    box.setWindowTitle("Open in sandbox")
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setText(MESSAGE)
+    box.setInformativeText(
+        f"{os.path.basename(path)} is made for another kind of Linux. MC-OS can install it in a sandbox: "
+        "it runs normally, but it can't see your files or change the rest of the computer. "
+        "Files you want to use in it go in its own folder (Home → .local/share/mcos-sandbox).")
+    open_button = box.addButton("Open in sandbox", QMessageBox.ButtonRole.AcceptRole)
+    box.addButton(QMessageBox.StandardButton.Cancel)
+    box.exec()
+    return box.clickedButton() == open_button
+
+
+def open_package(path):
+    kind = kind_of(path)
+    if not kind or not os.path.isfile(path):
+        QMessageBox.warning(None, "Open in sandbox", f"{os.path.basename(path)} is not a package MC-OS can open.")
+        return 1
+    if not ask(path):
+        return 0
+    work = tempfile.mkdtemp(prefix="mcos-sandbox-")
+    try:
+        pkg_name = "package." + ("deb" if kind == "deb" else os.path.basename(path).split(".pkg.", 1)[1])
+        shutil.copyfile(path, os.path.join(work, pkg_name))
+        os.makedirs(os.path.join(work, "out", "icons"))
+        worker = Worker("Installing " + os.path.basename(path), install_script(kind),
+                        {"WORK": work, "PKGNAME": pkg_name})
+        worker.exec()
+        if not worker.ok:
+            return 1
+        ids = add_to_menu(kind, os.path.join(work, "out"))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if not ids:
+        QMessageBox.information(None, "Open in sandbox",
+                                "It's installed in the sandbox, but it has no app to open from the menu.")
+        return 0
+    launch(ids[0])
+    return 0
+
+
+def remove_app(app_id):
+    with open(os.path.join(APPS_DIR, app_id + ".json")) as f:
+        app = json.load(f)
+    if QMessageBox.question(None, "Uninstall", f"Uninstall {app['name']} from its sandbox?") != \
+            QMessageBox.StandardButton.Yes:
+        return 0
+    worker = Worker("Uninstalling " + app["name"], remove_script(app["kind"], app["package"]))
+    worker.exec()
+    if not worker.ok:
+        return 1
+    # every menu entry that came with the same package goes too
+    for entry in os.listdir(APPS_DIR):
+        with open(os.path.join(APPS_DIR, entry)) as f:
+            other = json.load(f)
+        if other["kind"] == app["kind"] and other["package"] == app["package"]:
+            other_id = entry[:-len(".json")]
+            os.remove(os.path.join(APPS_DIR, entry))
+            for path in [os.path.join(MENU_DIR, f"mcos-sandbox-{other_id}.desktop")] + \
+                    [os.path.join(ICONS_DIR, i) for i in os.listdir(ICONS_DIR) if i.rsplit(".", 1)[0] == other_id]:
+                if os.path.exists(path):
+                    os.remove(path)
+    refresh_menu()
+    return 0
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in ("open", "launch", "remove"):
+        print(__doc__ or "usage: mcos-sandbox open <file> | launch <app id> | remove <app id>", file=sys.stderr)
+        return 2
+    command, arg = sys.argv[1], sys.argv[2]
+    if command == "launch":
+        launch(arg)
+        return 0
+    app = QApplication(sys.argv)
+    app.setApplicationName("mcos-sandbox")
+    app.setDesktopFileName("mcos-sandbox")
+    app.setQuitOnLastWindowClosed(False)
+    return open_package(arg) if command == "open" else remove_app(arg)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

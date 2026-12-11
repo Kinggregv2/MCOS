@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MC-OS: Arch Linux packages, so double-clicking one opens MC-OS Sandbox instead of the archive tool -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-mcos-arch-package">
+    <comment>Arch Linux package</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.pkg.tar.zst" weight="80"/>
+    <glob pattern="*.pkg.tar.xz" weight="80"/>
+    <glob pattern="*.pkg.tar.gz" weight="80"/>
+  </mime-type>
+</mime-info>

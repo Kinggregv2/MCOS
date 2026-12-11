@@ -105,6 +105,8 @@ PYEOF
 		echo "MC-OS: could not turn on encryption by default in the installer" >&2
 		exit 1
 	fi
+	# MC-OS Sandbox's file type for Arch packages
+	update-mime-database /usr/share/mime
 	# the start/unlock screen with the MC-OS look (art in its theme folder)
 	plymouth-set-default-theme mcos
 	# KDE's Users page changes only the login password, which would leave the

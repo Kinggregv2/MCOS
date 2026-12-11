@@ -52,6 +52,7 @@
 		<package name="rpmfusion-nonfree-release"/>
 
 		<!-- Apps added -->
+		<package name="gimp"/>     <!-- image editor, installed by default -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
 		<!-- MCBROWSER: becomes the MC-Browser package when .github/build-iso.sh finds its release -->
 		<package name="audionodes"/>  <!-- Audio Nodes, from its GitHub release (mcos-repo) -->

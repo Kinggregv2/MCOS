@@ -7,6 +7,9 @@
 #   mcos-github-apps count                           how many have a newer GitHub release
 #   mcos-github-apps update                          update them (used by MC-OS Update)
 #
+# Programs that come with MC-OS from GitHub (MC-Browser, Audio Nodes) are listed in
+# /usr/share/mcos/github-apps.json and updated the same way, from their newest release.
+#
 # Where a file came from is read from the download link that browsers and Dolphin
 # save on it (user.xdg.origin.url / user.xdg.referrer.url). Files that didn't come
 # from a GitHub release are ignored. Runs as the user; .rpm files that were installed
@@ -28,6 +31,8 @@ STORE = os.path.join(DATA, "github-apps.json")
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "mcos-update", "github")
 SANDBOXES = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "mcos-sandbox")
 API = "https://api.github.com"
+BUILT_IN = "/usr/share/mcos/github-apps.json"
+ARCH = os.uname().machine
 
 
 # ---------------------------------------------------------------------------- storage
@@ -157,7 +162,38 @@ def tidy(apps):
     return apps
 
 
+def built_in():
+    """MC-OS's own programs from GitHub, as app entries keyed like remembered ones."""
+    try:
+        with open(BUILT_IN) as f:
+            listed = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    apps = {}
+    for entry in listed:
+        name = entry["rpm"]
+        r = subprocess.run(["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", name],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            apps["builtin:" + name] = {"repo": entry["repo"], "rpm": name, "how": "rpm", "name": entry.get("name", name),
+                                       "builtin": True, "version": r.stdout}
+    return apps
+
+
+def newer_built_in(app):
+    """The newest release's .rpm of a built-in program, if its version isn't the installed one."""
+    release = api(f"/repos/{app['repo']}/releases/latest")
+    pattern = re.compile(rf"(?:^|-){re.escape(app['rpm'])}-([^-]+-[^-]+)\.(?:{ARCH}|noarch)\.rpm$")
+    for asset in release.get("assets", []):
+        m = pattern.search(asset["name"])
+        if m and asset.get("browser_download_url"):
+            return (release, asset) if m.group(1) != app["version"] else None
+    return None
+
+
 def newer_release(app):
+    if app.get("builtin"):
+        return newer_built_in(app)
     release = api(f"/repos/{app['repo']}/releases/latest")
     if release.get("tag_name") == app["tag"]:
         return None
@@ -200,7 +236,7 @@ def count():
     apps = tidy(load())
     save(apps)
     n = 0
-    for app in apps.values():
+    for app in list(apps.values()) + list(built_in().values()):
         try:
             n += newer_release(app) is not None
         except Exception:
@@ -222,18 +258,23 @@ def download(url, folder):
 def update():
     apps = tidy(load())
     save(apps)
-    if not apps:
+    # last time's downloads of built-ins (installed by MC-OS Update's helper by now)
+    for old in os.listdir(CACHE) if os.path.isdir(CACHE) else []:
+        if old.startswith("builtin-"):
+            shutil.rmtree(os.path.join(CACHE, old), ignore_errors=True)
+    every = dict(apps, **built_in())
+    if not every:
         return 0
     print("## Checking programs from GitHub…", flush=True)
-    for key, app in apps.items():
-        label = app["repo"].split("/")[1]
+    for key, app in every.items():
+        label = app.get("name") or app["repo"].split("/")[1]
         try:
             found = newer_release(app)
         except Exception as err:
             print(f"{label}: couldn't check GitHub ({err})", flush=True)
             continue
         if not found:
-            print(f"{label}: up to date ({app['tag']})", flush=True)
+            print(f"{label}: up to date ({app.get('tag') or app.get('version')})", flush=True)
             continue
         release, asset = found
         print(f"## Updating {label} to {release['tag_name']}…", flush=True)
@@ -258,12 +299,14 @@ def update():
             if rpm_name(file) != app["rpm"]:
                 print(f"{label}: the new file isn't the same program; skipped", flush=True)
                 continue
-            version = subprocess.run(["rpm", "-qp", "--qf", "%{VERSION}-%{RELEASE}", file],
-                                     capture_output=True, text=True).stdout
-            app["pending"] = {"tag": release["tag_name"], "asset": asset["name"],
-                              "version": version, "file": file}
+            if not app.get("builtin"):  # (built-ins are checked against what's installed)
+                version = subprocess.run(["rpm", "-qp", "--qf", "%{VERSION}-%{RELEASE}", file],
+                                         capture_output=True, text=True).stdout
+                app["pending"] = {"tag": release["tag_name"], "asset": asset["name"],
+                                  "version": version, "file": file}
             print(f"@@ RPM {file}", flush=True)
-        save(apps)
+        if key in apps:
+            save(apps)
     return 0
 
 

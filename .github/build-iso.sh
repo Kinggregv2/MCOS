@@ -26,8 +26,8 @@ build_plasma_setup
 # MC-OS Sandbox's VM launcher (patched muvm)
 .github/build-muvm.sh
 
-# (mcos-repo/ also holds Audio Nodes, built before this by .github/build-audionodes.sh,
-# and MC-Browser, downloaded from its latest GitHub release)
+# (mcos-repo/ also holds Audio Nodes and MC-Browser, downloaded from their latest
+# GitHub releases by the workflow; MC-OS Update keeps them up to date from there)
 if compgen -G 'mcos-repo/mcbrowser-*.rpm' >/dev/null; then
     sed -i 's|^\(\s*\)<!-- MCBROWSER:.*-->$|\1<package name="mcbrowser"/>  <!-- MC-Browser, the web browser -->|' teams/mcos.xml
 fi

@@ -6,7 +6,8 @@
 #   rebuilt by akmods automatically), Discord, firmware packages
 # - Flatpak apps (system and the user's own)
 # - MC-OS itself, when a new MC-OS version (a newer Fedora base) is out
-# - programs downloaded from GitHub releases (sandboxed or installed .rpm), from
+# - MC-Browser, Audio Nodes, and programs downloaded from GitHub releases
+#   (sandboxed or installed .rpm), from
 #   their GitHub project (/usr/libexec/mcos-github-apps)
 #
 # The privileged work is done by /usr/libexec/mcos-update-helper via pkexec.

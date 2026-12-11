@@ -1,0 +1,4 @@
+[
+  {"name": "MC-Browser", "repo": "Kinggregv2/MC-Browser", "rpm": "mcbrowser"},
+  {"name": "Audio Nodes", "repo": "Kinggregv2/AppToMic", "rpm": "audionodes"}
+]

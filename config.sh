@@ -109,7 +109,7 @@ PYEOF
 	update-mime-database /usr/share/mime
 	# the start/unlock screen with the MC-OS look (art in its theme folder)
 	# MC OS's desktop wallpaper (art/ART.md): the default for the desktop and the lock screen
-	mcos_wall=$(ls /usr/share/wallpapers/MCOS/contents/images/*.png /usr/share/wallpapers/MCOS/contents/images/*.jpg 2>/dev/null | sort -V | tail -n1)
+	mcos_wall=$(ls /usr/share/wallpapers/MCOS/contents/images/*.png /usr/share/wallpapers/MCOS/contents/images/*.jpg 2>/dev/null | sort -V | tail -n1 || true)
 	if [ -n "$mcos_wall" ]; then
 		for d in /usr/share/plasma/look-and-feel/*/contents/defaults; do
 			[ -f "$d" ] || continue
@@ -132,7 +132,7 @@ PYEOF
 	fi
 	plymouth-set-default-theme mcos
 	# MC OS's name and logo instead of Fedora's (installer, About this System, menus, ...)
-	/usr/libexec/mcos-branding
+	/usr/libexec/mcos-branding || echo "WARNING: mcos-branding failed; some Fedora branding is left"
 	# KDE's Users page changes only the login password, which would leave the
 	# drive on the old one: hide it; MC-OS "Change Password" changes both
 	printf '\n[KDE Control Module Restrictions]\nkcm_users=false\n' >>/etc/xdg/kdeglobals

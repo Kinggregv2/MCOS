@@ -68,6 +68,7 @@
 		<ignore name="dragon"/>
 		<ignore name="elisa-player"/>
 		<ignore name="kolourpaint"/>
+		<ignore name="mediawriter"/>  <!-- Fedora Media Writer: not needed on MC OS -->
 		<ignore name="plasma-welcome"/>  <!-- KDE's Welcome Center: not wanted -->
 		<ignore name="plasma-welcome-fedora"/>
 

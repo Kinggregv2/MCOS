@@ -64,6 +64,10 @@ When adding or removing a tmt plan, please run the following command to regenera
 []$ make generate-zuul-config
 ```
 
+## Affiliation
+
+We are not affiliated with mojang or microsoft, this is simply a OS made for minecraft players, not one made by the minecraft development team
+
 ## Licensing
 
 This is free software: you can redistribute it and/or modify

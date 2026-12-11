@@ -8,6 +8,9 @@
 #   mcos-sandbox remove <app id>        delete its sandbox
 #   mcos-sandbox selftest <sandbox>     boot it once offline and check its apps can start
 #                                       (done after every install)
+#   mcos-sandbox upgrade <sandbox> <package file>
+#                                       install a newer version into it, keeping its data
+#                                       (MC-OS Update, for programs from GitHub)
 #
 # Every package gets its own sandbox: a folder with a minimal Ubuntu, Arch or
 # Fedora, the program and what it needs to run, plus a graphics driver and one
@@ -44,6 +47,7 @@ DATA = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local
 MENU_DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "applications")
 MUVM = "/usr/libexec/mcos-sandbox/muvm"
 GUEST = "/usr/lib/mcos-sandbox/guest"
+GITHUB_APPS = "/usr/libexec/mcos-github-apps"
 TOR_PORT = 9050
 
 FOREIGN_MESSAGE = "This program can only be opened through sandboxing due to unsupported installation media."
@@ -138,11 +142,20 @@ def short_id(text):
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
-def build_script(kind):
-    """Sets up a sandbox's files in $SANDBOX/root from the package in $WORK/$PKGNAME."""
+def install_script(kind):
+    """Installs $WORK/$PKGNAME into $SANDBOX/root and copies its menu entries to $WORK/out."""
     k = KINDS[kind]
     export = EXPORT.format(name=k["name"], files=k["files"])
     run = "podman run --rm --security-opt label=disable --rootfs \"$SANDBOX/root\" -v \"$WORK:/work\" -e PKGFILE=\"/work/$PKGNAME\""
+    return f'''echo "## Installing the program in the sandbox…"
+{run} /bin/sh -c {shlex.quote(k["install"])}
+echo "## Finishing…"
+{run} /bin/sh -c {shlex.quote(export)}'''
+
+
+def build_script(kind):
+    """Sets up a sandbox's files in $SANDBOX/root from the package in $WORK/$PKGNAME."""
+    k = KINDS[kind]
     return f'''set -euo pipefail
 if ! podman image exists {k['base']}; then
     echo "## Downloading {k['label']} (only the first time)…"
@@ -153,10 +166,7 @@ mkdir -p "$SANDBOX/root"
 cid=$(podman create {k['base']})
 podman export "$cid" | tar -x -C "$SANDBOX/root" --no-same-owner --exclude='./dev/*' --exclude='dev/*'
 podman rm "$cid" >/dev/null
-echo "## Installing the program in the sandbox…"
-{run} /bin/sh -c {shlex.quote(k["install"])}
-echo "## Finishing…"
-{run} /bin/sh -c {shlex.quote(export)}
+{install_script(kind)}
 mkdir -p "$SANDBOX/root/opt/mcos-guest" "$SANDBOX/root/tmp" "$SANDBOX/root/home/sandbox"
 cp -a {GUEST}/. "$SANDBOX/root/opt/mcos-guest/"
 chmod 1777 "$SANDBOX/root/tmp"
@@ -346,6 +356,9 @@ def launch_command(app_id):
         env.pop("XAUTHORITY", None)
 
     network = app.get("network", "normal")
+    if network == "normal":
+        # passt would otherwise let the VM reach services on MC-OS itself through the gateway
+        args += ["--passt-args", "--no-map-gw"]
     if network in ("none", "tor"):
         args += ["--passt-socket", closed_network(runtime)]
     if network == "tor":
@@ -361,6 +374,7 @@ def launch_command(app_id):
 
 SELFTEST_FILE = "tmp/.mcos-selftest"  # inside the sandbox folder
 SELFTEST_SECONDS = 180
+ESCAPED_CODE = 3  # the canary got out of the VM
 
 
 def run_selftest(sandbox):
@@ -388,7 +402,13 @@ def run_selftest(sandbox):
     os.chmod(runtime, 0o700)
     env = dict(os.environ, XDG_RUNTIME_DIR=runtime)
     env.pop("XAUTHORITY", None)
+    # Canary: a file only MC-OS itself has. If the VM can see it, the sandbox leaks.
+    marker = os.path.join(real_runtime if os.path.isdir(real_runtime) else runtime,
+                          f".mcos-canary-{os.urandom(8).hex()}")
+    with open(marker, "w") as f:
+        f.write("If a sandbox can read this, it is not sealed off.\n")
     args = [MUVM, "--root", root, "--gpu-mode", "venus" if nvidia_gpu() else "drm",
+            "--env", f"MCOS_CANARY={marker}",
             "--passt-socket", closed_network(runtime), "--", "/opt/mcos-guest/selftest"] + commands
 
     print("## Starting the sandbox to test it…", flush=True)
@@ -403,6 +423,7 @@ def run_selftest(sandbox):
         return 1
     finally:
         shutil.rmtree(runtime, ignore_errors=True)
+        os.remove(marker)
 
     try:
         with open(result) as f:
@@ -410,9 +431,15 @@ def run_selftest(sandbox):
     except OSError:
         print("The sandbox didn't start: its virtual machine never ran the test.")
         return 1
+    escaped = [line for line in report if line.startswith("ESCAPED: ")]
     for line in report:
-        if not line.startswith("RESULT "):
+        if not line.startswith(("RESULT ", "ESCAPED: ")):
             print(line)
+    if escaped:
+        print("\nSECURITY PROBLEM: a program inside the sandbox reached MC-OS itself:")
+        for line in escaped:
+            print("    " + line[len("ESCAPED: "):])
+        return ESCAPED_CODE
     return 0 if report and report[-1] == "RESULT OK" else 1
 
 
@@ -475,6 +502,7 @@ class Worker(QDialog):
 
     def finished(self, code, _status):
         self.ok = code == 0
+        self.code = code
         self.bar.setRange(0, 1)
         self.bar.setValue(1)
         if self.ok:
@@ -547,6 +575,7 @@ def open_package(path):
         return 0
     if ask.choice == "install":
         subprocess.Popen(["plasma-discover", "--local-filename", path], start_new_session=True)
+        remember_source(path, "rpm")
         return 0
     network = ask.network_choice()
 
@@ -586,6 +615,14 @@ def open_package(path):
     test = Worker("Testing the sandbox for " + os.path.basename(path),
                   f"exec /usr/bin/mcos-sandbox selftest {shlex.quote(sandbox)}")
     test.exec()
+    if not test.ok and getattr(test, "code", 1) == ESCAPED_CODE:
+        delete_sandbox(sandbox)
+        QMessageBox.critical(
+            None, "Sandboxing failed",
+            "The sandbox is NOT sealed off: a test program inside it reached your real system. "
+            "Nothing from this package was run, and the sandbox has been deleted.\n\n"
+            "Please report this; don't open the package outside the sandbox.")
+        return 1
     if not test.ok:
         keep = QMessageBox.question(
             None, "Sandbox test failed",
@@ -596,7 +633,91 @@ def open_package(path):
         if keep != QMessageBox.StandardButton.Yes:
             delete_sandbox(sandbox)
             return 1
+    remember_source(path, "sandbox", sandbox)
     return launch(ids[0])
+
+
+def remember_source(path, *how):
+    """If it was downloaded from GitHub, MC-OS Update keeps it up to date from there."""
+    try:
+        subprocess.Popen([GITHUB_APPS, "remember", path, *how], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def prune_menu(sandbox):
+    """Remove menu entries of a sandbox whose app is gone."""
+    for entry in os.listdir(MENU_DIR) if os.path.isdir(MENU_DIR) else []:
+        prefix = f"mcos-sandbox-{sandbox}-"
+        if entry.startswith(prefix) and entry.endswith(".desktop"):
+            stem = entry[len(prefix):-len(".desktop")]
+            if not os.path.exists(app_file(f"{sandbox}+{stem}")):
+                os.remove(os.path.join(MENU_DIR, entry))
+    refresh_menu()
+
+
+def upgrade_sandbox(sandbox, path):
+    """Install a newer version of the package into its sandbox, keeping the app's data.
+
+    Works on a copy; the copy only replaces the sandbox once it passed the self-test."""
+    base = sandbox_dir(sandbox)
+    kind = sandbox.partition("-")[0]
+    if kind not in KINDS or not os.path.isdir(os.path.join(base, "root")) or not os.path.isfile(path):
+        print("Nothing to update.")
+        return 1
+    network = "normal"
+    apps_dir = os.path.join(base, "apps")
+    for entry in sorted(os.listdir(apps_dir)) if os.path.isdir(apps_dir) else []:
+        with open(os.path.join(apps_dir, entry)) as f:
+            network = json.load(f).get("network", network)
+        break
+
+    new, old = base + ".new", base + ".old"
+    for d in (new, old):
+        if os.path.isdir(d):
+            subprocess.run(["chmod", "-R", "u+rwX", d], stderr=subprocess.DEVNULL, check=False)
+            shutil.rmtree(d, ignore_errors=True)
+    print("## Copying the sandbox…", flush=True)
+    subprocess.run(["chmod", "-R", "u+rwX", base], stderr=subprocess.DEVNULL, check=False)
+    if subprocess.run(["cp", "-a", "--reflink=auto", base, new]).returncode != 0:
+        shutil.rmtree(new, ignore_errors=True)
+        return 1
+
+    work = tempfile.mkdtemp(prefix="mcos-sandbox-")
+    try:
+        pkg_name = "package" + (".pkg.tar" + path.split(".pkg.tar", 1)[1] if ".pkg.tar" in path
+                                else os.path.splitext(path)[1])
+        shutil.copyfile(path, os.path.join(work, pkg_name))
+        os.makedirs(os.path.join(work, "out", "icons"))
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + install_script(kind)],
+                           env=dict(os.environ, WORK=work, PKGNAME=pkg_name, SANDBOX=new))
+        if r.returncode != 0:
+            print("Installing the new version failed; the old one is kept.")
+            subprocess.run(["chmod", "-R", "u+rwX", new], stderr=subprocess.DEVNULL, check=False)
+            shutil.rmtree(new, ignore_errors=True)
+            return 1
+        # newest guest bundle, in case MC-OS updated it
+        shutil.copytree(GUEST, os.path.join(new, "root", "opt", "mcos-guest"), dirs_exist_ok=True)
+        os.rename(base, old)
+        os.rename(new, base)
+        shutil.rmtree(os.path.join(base, "apps"), ignore_errors=True)
+        ids = add_to_menu(sandbox, os.path.join(work, "out"), network)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    code = run_selftest(sandbox) if ids else 1
+    if code != 0:
+        print("The new version didn't pass the sandbox test; going back to the old one.")
+        subprocess.run(["chmod", "-R", "u+rwX", base], stderr=subprocess.DEVNULL, check=False)
+        shutil.rmtree(base, ignore_errors=True)
+        os.rename(old, base)
+        prune_menu(sandbox)  # the old entries still point at the same app ids
+        return code
+    subprocess.run(["chmod", "-R", "u+rwX", old], stderr=subprocess.DEVNULL, check=False)
+    shutil.rmtree(old, ignore_errors=True)
+    prune_menu(sandbox)
+    return 0
 
 
 def delete_sandbox(sandbox):
@@ -622,9 +743,11 @@ def remove_app(app_id):
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "upgrade":
+        return upgrade_sandbox(sys.argv[2], sys.argv[3])
     if len(sys.argv) != 3 or sys.argv[1] not in ("open", "launch", "remove", "selftest"):
-        print("usage: mcos-sandbox open <file> | launch <app id> | remove <app id> | selftest <sandbox>",
-              file=sys.stderr)
+        print("usage: mcos-sandbox open <file> | launch <app id> | remove <app id> | selftest <sandbox>"
+              " | upgrade <sandbox> <file>", file=sys.stderr)
         return 2
     command, arg = sys.argv[1], sys.argv[2]
     if command == "launch":

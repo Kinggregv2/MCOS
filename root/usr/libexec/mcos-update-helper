@@ -1,6 +1,9 @@
 #!/usr/bin/bash
 # MC-OS Update helper. Runs as root through pkexec, started by mcos-update.
-#   update           update every system package and system Flatpak app
+#   update [--rpm FILE...]
+#                    update every system package and system Flatpak app; FILEs are new
+#                    versions of installed .rpm programs from GitHub (downloaded by
+#                    mcos-github-apps), installed only if that program is installed
 #   upgrade N        download the MC-OS version based on Fedora N (installed at restart)
 #   finish-upgrade   restart into the downloaded upgrade
 # Lines starting "## " name the current stage; "@@ RESTART" / "@@ RESTART-UPGRADE"
@@ -38,9 +41,41 @@ update_all() {
         flatpak uninstall -y --noninteractive --unused --system || true
     fi
 
+    if (( ${#RPMS[@]} )); then
+        stage "Updating programs from GitHub…"
+        install_rpms || return 1
+    fi
+
     needs_restart && echo "@@ RESTART"
     stage "Done."
 }
+
+# Only updates programs that are already installed; works on root's own copy of the files.
+install_rpms() {
+    local dir f name copies=()
+    dir=$(mktemp -d) || return 1
+    for f in "${RPMS[@]}"; do
+        [[ -f $f && $f == *.rpm ]] || { echo "skipped $f: not an .rpm file"; continue; }
+        cp -- "$f" "$dir/" || continue
+        f="$dir/$(basename -- "$f")"
+        name=$(rpm -qp --qf '%{NAME}' -- "$f" 2>/dev/null) || { echo "skipped $f: unreadable"; continue; }
+        if ! rpm -q -- "$name" >/dev/null 2>&1; then
+            echo "skipped $name: it isn't installed"; continue
+        fi
+        copies+=("$f")
+    done
+    local rc=0
+    if (( ${#copies[@]} )); then
+        dnf -y install -- "${copies[@]}" || rc=1
+    fi
+    rm -rf -- "$dir"
+    return $rc
+}
+
+RPMS=()
+if [[ ${1:-} == update && ${2:-} == --rpm ]]; then
+    RPMS=("${@:3}")
+fi
 
 case ${1:-} in
     update)
@@ -58,7 +93,7 @@ case ${1:-} in
         dnf -y offline reboot || dnf -y system-upgrade reboot
         ;;
     *)
-        echo "usage: $0 update | upgrade FEDORA_VERSION | finish-upgrade" >&2
+        echo "usage: $0 update [--rpm FILE...] | upgrade FEDORA_VERSION | finish-upgrade" >&2
         exit 2
         ;;
 esac

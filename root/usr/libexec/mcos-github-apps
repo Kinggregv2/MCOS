@@ -1,0 +1,286 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: keeps programs that were downloaded from GitHub up to date.
+#
+#   mcos-github-apps remember FILE sandbox SANDBOX   FILE was opened in that sandbox
+#   mcos-github-apps remember FILE rpm               FILE (an .rpm) was installed normally
+#   mcos-github-apps count                           how many have a newer GitHub release
+#   mcos-github-apps update                          update them (used by MC-OS Update)
+#
+# Where a file came from is read from the download link that browsers and Dolphin
+# save on it (user.xdg.origin.url / user.xdg.referrer.url). Files that didn't come
+# from a GitHub release are ignored. Runs as the user; .rpm files that were installed
+# normally are downloaded here and printed as "@@ RPM <file>" lines, for MC-OS
+# Update's admin helper to install.
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from urllib.parse import parse_qs, unquote, urlparse
+
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "mcos-update")
+STORE = os.path.join(DATA, "github-apps.json")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "mcos-update", "github")
+SANDBOXES = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "mcos-sandbox")
+API = "https://api.github.com"
+
+
+# ---------------------------------------------------------------------------- storage
+
+def load():
+    try:
+        with open(STORE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save(apps):
+    os.makedirs(DATA, exist_ok=True)
+    tmp = STORE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(apps, f, indent=1)
+    os.replace(tmp, STORE)
+
+
+# ---------------------------------------------------------------------------- GitHub
+
+def api(path):
+    req = urllib.request.Request(API + path, headers={
+        "Accept": "application/vnd.github+json", "User-Agent": "MC-OS-Update"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def xattr(path, name):
+    try:
+        return os.getxattr(path, name).decode(errors="replace").strip("\0")
+    except OSError:
+        return ""
+
+
+def github_source(path):
+    """(owner/repo, tag or None) if the file was downloaded from a GitHub release."""
+    for url in (xattr(path, "user.xdg.origin.url"), xattr(path, "user.xdg.referrer.url")):
+        if not url:
+            continue
+        u = urlparse(url)
+        parts = [unquote(p) for p in u.path.split("/") if p]
+        if u.hostname == "github.com" and len(parts) >= 2:
+            tag = None
+            if parts[2:4] == ["releases", "download"] and len(parts) >= 5:
+                tag = parts[4]
+            elif parts[2:4] == ["releases", "tag"] and len(parts) >= 5:
+                tag = parts[4]
+            elif parts[2:3] != ["releases"]:
+                continue  # some other GitHub page
+            return f"{parts[0]}/{parts[1]}", tag
+        # The address a release download ends up at: it has the repository's number.
+        if u.hostname in ("release-assets.githubusercontent.com", "objects.githubusercontent.com"):
+            ids = [p for p in parts if p.isdigit()]
+            if ids:
+                try:
+                    return api(f"/repositories/{ids[0]}")["full_name"], None
+                except Exception:
+                    return None
+    return None
+
+
+def asset_pattern(name):
+    """The file name with its version numbers blanked, to find the same file in a newer release."""
+    return re.sub(r"\d+(?:[._]\d+)*", "#", name)
+
+
+def suffix(name):
+    for s in (".pkg.tar.zst", ".pkg.tar.xz", ".pkg.tar.gz", ".deb", ".rpm"):
+        if name.endswith(s):
+            return s
+    return os.path.splitext(name)[1]
+
+
+def matching_asset(release, old_name):
+    assets = [a for a in release.get("assets", []) if a.get("browser_download_url")]
+    same = [a for a in assets if asset_pattern(a["name"]) == asset_pattern(old_name)]
+    if len(same) == 1:
+        return same[0]
+    same_kind = [a for a in assets if suffix(a["name"]) == suffix(old_name)]
+    return same_kind[0] if len(same_kind) == 1 else None
+
+
+def tag_with_asset(repo, asset_name):
+    """The release a file name belongs to (when the download link didn't say)."""
+    for release in api(f"/repos/{repo}/releases?per_page=30"):
+        if any(a["name"] == asset_name for a in release.get("assets", [])):
+            return release["tag_name"]
+    return None
+
+
+# ---------------------------------------------------------------------------- checks
+
+def rpm_name(path):
+    r = subprocess.run(["rpm", "-qp", "--qf", "%{NAME}", path], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def rpm_installed(name):
+    return subprocess.run(["rpm", "-q", name], capture_output=True).returncode == 0
+
+
+def still_there(app):
+    if app["how"] == "sandbox":
+        return os.path.isdir(os.path.join(SANDBOXES, app["sandbox"]))
+    return rpm_installed(app["rpm"])
+
+
+def tidy(apps):
+    """Forget uninstalled programs; finish .rpm updates MC-OS Update's helper installed."""
+    for key in list(apps):
+        app = apps[key]
+        if not still_there(app):
+            # (an .rpm may still be on its way in through Discover: give it a day)
+            if app["how"] == "sandbox" or time.time() - app.get("added", 0) > 86400:
+                del apps[key]
+            continue
+        pending = app.pop("pending", None)
+        if pending and app["how"] == "rpm":
+            now = subprocess.run(["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", app["rpm"]],
+                                 capture_output=True, text=True).stdout
+            if now == pending["version"]:
+                app["tag"], app["asset"] = pending["tag"], pending["asset"]
+            elif os.path.exists(pending.get("file", "")):
+                app["pending"] = pending  # not installed yet
+    return apps
+
+
+def newer_release(app):
+    release = api(f"/repos/{app['repo']}/releases/latest")
+    if release.get("tag_name") == app["tag"]:
+        return None
+    asset = matching_asset(release, app["asset"])
+    return (release, asset) if asset else None
+
+
+# ---------------------------------------------------------------------------- commands
+
+def remember(path, how, sandbox=None):
+    source = github_source(path)
+    if not source:
+        return 0
+    repo, tag = source
+    asset = os.path.basename(path)
+    asset = re.sub(r" \(\d+\)(\.[^.]+)$", r"\1", asset)  # "file (1).deb" from a second download
+    try:
+        tag = tag or tag_with_asset(repo, asset)
+    except Exception:
+        tag = None
+    if not tag:
+        return 0
+    app = {"repo": repo, "tag": tag, "asset": asset, "how": how, "added": int(time.time())}
+    if how == "sandbox":
+        app["sandbox"] = sandbox
+        key = "sandbox:" + sandbox
+    else:
+        name = rpm_name(path)
+        if not name:
+            return 0
+        app["rpm"] = name
+        key = "rpm:" + name
+    apps = load()
+    apps[key] = app
+    save(apps)
+    return 0
+
+
+def count():
+    apps = tidy(load())
+    save(apps)
+    n = 0
+    for app in apps.values():
+        try:
+            n += newer_release(app) is not None
+        except Exception:
+            pass
+    print(n)
+    return 0
+
+
+def download(url, folder):
+    name = os.path.basename(urlparse(url).path)
+    target = os.path.join(folder, name)
+    req = urllib.request.Request(url, headers={"User-Agent": "MC-OS-Update"})
+    with urllib.request.urlopen(req, timeout=60) as r, open(target + ".part", "wb") as f:
+        shutil.copyfileobj(r, f)
+    os.replace(target + ".part", target)
+    return target
+
+
+def update():
+    apps = tidy(load())
+    save(apps)
+    if not apps:
+        return 0
+    print("## Checking programs from GitHub…", flush=True)
+    for key, app in apps.items():
+        label = app["repo"].split("/")[1]
+        try:
+            found = newer_release(app)
+        except Exception as err:
+            print(f"{label}: couldn't check GitHub ({err})", flush=True)
+            continue
+        if not found:
+            print(f"{label}: up to date ({app['tag']})", flush=True)
+            continue
+        release, asset = found
+        print(f"## Updating {label} to {release['tag_name']}…", flush=True)
+        folder = os.path.join(CACHE, key.replace(":", "-").replace("/", "_"))
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        try:
+            file = download(asset["browser_download_url"], folder)
+        except Exception as err:
+            print(f"{label}: download failed ({err})", flush=True)
+            continue
+
+        if app["how"] == "sandbox":
+            r = subprocess.run(["/usr/bin/mcos-sandbox", "upgrade", app["sandbox"], file])
+            shutil.rmtree(folder, ignore_errors=True)
+            if r.returncode == 0:
+                app["tag"], app["asset"] = release["tag_name"], asset["name"]
+                print(f"{label}: updated to {release['tag_name']}", flush=True)
+            else:
+                print(f"{label}: the update didn't work; the old version was kept", flush=True)
+        else:
+            if rpm_name(file) != app["rpm"]:
+                print(f"{label}: the new file isn't the same program; skipped", flush=True)
+                continue
+            version = subprocess.run(["rpm", "-qp", "--qf", "%{VERSION}-%{RELEASE}", file],
+                                     capture_output=True, text=True).stdout
+            app["pending"] = {"tag": release["tag_name"], "asset": asset["name"],
+                              "version": version, "file": file}
+            print(f"@@ RPM {file}", flush=True)
+        save(apps)
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) == 4 and args[0] == "remember" and args[2] == "sandbox":
+        return remember(args[1], "sandbox", args[3])
+    if len(args) == 3 and args[0] == "remember" and args[2] == "rpm":
+        return remember(args[1], "rpm")
+    if args == ["count"]:
+        return count()
+    if args == ["update"]:
+        return update()
+    print("usage: mcos-github-apps remember FILE sandbox SANDBOX | remember FILE rpm | count | update",
+          file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

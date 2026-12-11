@@ -6,6 +6,8 @@
 #   rebuilt by akmods automatically), Discord, firmware packages
 # - Flatpak apps (system and the user's own)
 # - MC-OS itself, when a new MC-OS version (a newer Fedora base) is out
+# - programs downloaded from GitHub releases (sandboxed or installed .rpm), from
+#   their GitHub project (/usr/libexec/mcos-github-apps)
 #
 # The privileged work is done by /usr/libexec/mcos-update-helper via pkexec.
 
@@ -25,6 +27,7 @@ from PyQt6.QtWidgets import (
 
 APP_NAME = "MC-OS Update"
 HELPER = "/usr/libexec/mcos-update-helper"
+GITHUB_APPS = "/usr/libexec/mcos-github-apps"
 # Raised by the MC-OS maintainers once a new MC-OS version is tested.
 VERSION_URL = "https://raw.githubusercontent.com/Kinggregv2/MCOS/main/version.json"
 CHECK_EVERY_MS = 6 * 60 * 60 * 1000  # 6 hours
@@ -91,10 +94,27 @@ class UpdateDialog(QDialog):
         self.close_btn.clicked.connect(self.accept)
         lay.addWidget(self.buttons)
 
+        self.args = args
+        self.rpms = []  # new versions of .rpm programs from GitHub, for the helper to install
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self.read_output)
+        if args[0] == "update" and os.access(GITHUB_APPS, os.X_OK):
+            # first the programs from GitHub (as the user), then the system (as admin)
+            self.proc.finished.connect(self.run_helper)
+            self.proc.start(GITHUB_APPS, ["update"])
+        else:
+            self.run_helper()
+
+    def run_helper(self, *_):
+        try:
+            self.proc.finished.disconnect()
+        except TypeError:
+            pass
         self.proc.finished.connect(self.done_running)
+        args = list(self.args)
+        if self.rpms:
+            args += ["--rpm"] + self.rpms
         self.proc.start("pkexec", [HELPER] + args)
 
     def do_restart(self):
@@ -115,6 +135,8 @@ class UpdateDialog(QDialog):
                 self.needs_restart = True
             elif line == "@@ RESTART-UPGRADE":   # new MC-OS downloaded, installs at restart
                 self.needs_restart = self.upgrade_ready = True
+            elif line.startswith("@@ RPM "):     # a GitHub program's new .rpm, for the helper
+                self.rpms.append(line[len("@@ RPM "):])
             else:
                 self.log.appendPlainText(line)
 
@@ -183,7 +205,8 @@ class Tray:
         # Runs unprivileged: only reads the package lists.
         self.checker.start("sh", ["-c",
             "n=$(dnf -q check-upgrade --refresh 2>/dev/null | grep -c '^[^ ]'); "
-            "f=$(flatpak remote-ls --updates 2>/dev/null | wc -l); echo $((n+f))"])
+            "f=$(flatpak remote-ls --updates 2>/dev/null | wc -l); "
+            f"g=$({GITHUB_APPS} count 2>/dev/null || echo 0); echo $((n+f+g))"])
 
     def checked(self, *_):
         try:

@@ -10,6 +10,7 @@
 # - MC-Browser, Audio Nodes, and programs downloaded from GitHub releases
 #   (sandboxed or installed .rpm), from
 #   their GitHub project (/usr/libexec/mcos-github-apps)
+# - the Linux inside each MC-OS Sandbox (mcos-sandbox refresh-all)
 #
 # The privileged work is done by /usr/libexec/mcos-update-helper via pkexec.
 
@@ -30,6 +31,7 @@ from PyQt6.QtWidgets import (
 APP_NAME = "MC-OS Update"
 HELPER = "/usr/libexec/mcos-update-helper"
 GITHUB_APPS = "/usr/libexec/mcos-github-apps"
+SANDBOX = "/usr/bin/mcos-sandbox"
 # Raised by the MC-OS maintainers once a new MC-OS version is tested.
 VERSION_URL = "https://raw.githubusercontent.com/Kinggregv2/MCOS/main/version.json"
 CHECK_EVERY_MS = 6 * 60 * 60 * 1000  # 6 hours
@@ -101,14 +103,23 @@ class UpdateDialog(QDialog):
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self.read_output)
-        if args[0] == "update" and os.access(GITHUB_APPS, os.X_OK):
-            # first the programs from GitHub (as the user), then the system (as admin)
-            self.proc.finished.connect(self.run_helper)
-            self.proc.start(GITHUB_APPS, ["update"])
+        # first, as the user: programs from GitHub, then the Linux inside each sandbox;
+        # then the system, as admin. A user step that fails doesn't stop the others.
+        self.user_steps = []
+        if args[0] == "update":
+            self.user_steps = [(p, a) for p, a in ((GITHUB_APPS, ["update"]), (SANDBOX, ["refresh-all"]))
+                               if os.access(p, os.X_OK)]
+        self.proc.finished.connect(self.next_step)
+        self.next_step()
+
+    def next_step(self, *_):
+        if self.user_steps:
+            program, step_args = self.user_steps.pop(0)
+            self.proc.start(program, step_args)
         else:
             self.run_helper()
 
-    def run_helper(self, *_):
+    def run_helper(self):
         try:
             self.proc.finished.disconnect()
         except TypeError:

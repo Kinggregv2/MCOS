@@ -8,6 +8,9 @@
 #   mcos-sandbox remove <app id>        delete its sandbox
 #   mcos-sandbox selftest <sandbox>     boot it once offline and check its apps can start
 #                                       (done after every install)
+#   mcos-sandbox refresh-all            update the Linux inside every sandbox (its own Ubuntu, Arch or
+#                                       Fedora, graphics drivers), keeping the apps' data; done by
+#                                       MC-OS Update, at most once a day per sandbox
 #   mcos-sandbox upgrade <sandbox> <package file>
 #                                       install a newer version into it, keeping its data
 #                                       (MC-OS Update, for programs from GitHub)
@@ -73,6 +76,9 @@ KINDS = {
                     ' && apt-get install -y --no-install-recommends "$PKGFILE"'
                     ' mesa-vulkan-drivers libgl1-mesa-dri libegl1 libgl1 libvulkan1 fonts-dejavu-core socat ca-certificates'
                     ' && apt-get clean && rm -rf /var/lib/apt/lists/*'),
+        "upgrade": ('export DEBIAN_FRONTEND=noninteractive; apt-get update'
+                    ' && apt-get -y -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs'
+                    ' && apt-get clean && rm -rf /var/lib/apt/lists/*'),
         "name": 'dpkg-deb -f "$PKGFILE" Package',
         "files": 'dpkg -L "$NAME"',
     },
@@ -83,6 +89,7 @@ KINDS = {
                     ' && pacman-key --init && pacman-key --populate archlinux'
                     ' && pacman -Syu --noconfirm mesa vulkan-virtio ttf-dejavu socat'
                     ' && pacman -U --noconfirm "$PKGFILE" && pacman -Scc --noconfirm'),
+        "upgrade": 'pacman -Syu --noconfirm && pacman -Scc --noconfirm',
         "name": 'pacman -Qp "$PKGFILE" | cut -d" " -f1',
         "files": 'pacman -Qlq "$NAME"',
     },
@@ -92,6 +99,7 @@ KINDS = {
         "install": ('dnf -y --setopt=install_weak_deps=False install "$PKGFILE"'
                     ' mesa-dri-drivers mesa-vulkan-drivers mesa-libEGL mesa-libGL dejavu-sans-fonts socat'
                     ' && dnf clean all'),
+        "upgrade": 'dnf -y upgrade && dnf clean all',
         "name": 'rpm -qp --qf "%{NAME}" "$PKGFILE"',
         "files": 'rpm -ql "$NAME"',
     },
@@ -657,6 +665,93 @@ def prune_menu(sandbox):
     refresh_menu()
 
 
+def sandbox_running(sandbox):
+    """Whether one of the sandbox's apps is open right now (its VM runs with --root on its folder)."""
+    root = os.path.join(sandbox_dir(sandbox), "root").encode()
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        if any(a == b"--root" and i + 1 < len(args) and args[i + 1] == root for i, a in enumerate(args)):
+            return True
+    return False
+
+
+def remove_tree(path):
+    if os.path.isdir(path):
+        subprocess.run(["chmod", "-R", "u+rwX", path], stderr=subprocess.DEVNULL, check=False)
+        shutil.rmtree(path, ignore_errors=True)
+
+
+REFRESH_STAMP = ".refreshed"   # in the sandbox folder: when its Linux was last updated
+REFRESH_EVERY = 20 * 60 * 60   # seconds
+
+
+def refresh_sandbox(sandbox):
+    """Update the Linux inside a sandbox (on a copy; it replaces the sandbox only if it passes the self-test)."""
+    base = sandbox_dir(sandbox)
+    kind = sandbox.partition("-")[0]
+    if kind not in KINDS or not os.path.isdir(os.path.join(base, "root")):
+        return 1
+    if sandbox_running(sandbox):
+        print(f"{sandbox}: open right now; it's updated next time.")
+        return 0
+    new, old = base + ".new", base + ".old"
+    remove_tree(new)
+    remove_tree(old)
+    print(f"## Updating the sandbox for {sandbox.partition('-')[2]}…", flush=True)
+    subprocess.run(["chmod", "-R", "u+rwX", base], stderr=subprocess.DEVNULL, check=False)
+    if subprocess.run(["cp", "-a", "--reflink=auto", base, new]).returncode != 0:
+        remove_tree(new)
+        return 1
+    r = subprocess.run(["podman", "run", "--rm", "--security-opt", "label=disable", "--rootfs",
+                        os.path.join(new, "root"), "/bin/sh", "-c", KINDS[kind]["upgrade"]])
+    if r.returncode != 0:
+        print(f"{sandbox}: updating didn't work; it stays as it was.")
+        remove_tree(new)
+        return 1
+    shutil.copytree(GUEST, os.path.join(new, "root", "opt", "mcos-guest"), dirs_exist_ok=True)
+    if sandbox_running(sandbox):  # opened meanwhile: don't swap its files away under it
+        print(f"{sandbox}: was opened meanwhile; it's updated next time.")
+        remove_tree(new)
+        return 0
+    os.rename(base, old)
+    os.rename(new, base)
+    code = run_selftest(sandbox)
+    if code != 0:
+        print(f"{sandbox}: the updated sandbox didn't pass the test; going back to how it was.")
+        remove_tree(base)
+        os.rename(old, base)
+        return code
+    remove_tree(old)
+    with open(os.path.join(base, REFRESH_STAMP), "w") as f:
+        f.write(str(int(time.time())))
+    return 0
+
+
+def refresh_all():
+    """MC-OS Update: update the Linux inside every sandbox not updated in the last day."""
+    failed = 0
+    for sandbox in sorted(os.listdir(DATA)) if os.path.isdir(DATA) else []:
+        if sandbox.startswith(".") or sandbox.endswith((".new", ".old")) or \
+                not os.path.isdir(os.path.join(DATA, sandbox, "root")):
+            continue
+        try:
+            with open(os.path.join(DATA, sandbox, REFRESH_STAMP)) as f:
+                if time.time() - int(f.read().strip()) < REFRESH_EVERY:
+                    continue
+        except (OSError, ValueError):
+            pass
+        failed += refresh_sandbox(sandbox) != 0
+    if failed:
+        print(f"{failed} sandbox(es) couldn't be updated; they keep working as they were.")
+    return 0
+
+
 def upgrade_sandbox(sandbox, path):
     """Install a newer version of the package into its sandbox, keeping the app's data.
 
@@ -665,6 +760,9 @@ def upgrade_sandbox(sandbox, path):
     kind = sandbox.partition("-")[0]
     if kind not in KINDS or not os.path.isdir(os.path.join(base, "root")) or not os.path.isfile(path):
         print("Nothing to update.")
+        return 1
+    if sandbox_running(sandbox):
+        print("It's open right now; it's updated next time.")
         return 1
     network = "normal"
     apps_dir = os.path.join(base, "apps")
@@ -743,6 +841,8 @@ def remove_app(app_id):
 
 
 def main():
+    if sys.argv[1:] == ["refresh-all"]:
+        return refresh_all()
     if len(sys.argv) == 4 and sys.argv[1] == "upgrade":
         return upgrade_sandbox(sys.argv[2], sys.argv[3])
     if len(sys.argv) != 3 or sys.argv[1] not in ("open", "launch", "remove", "selftest"):

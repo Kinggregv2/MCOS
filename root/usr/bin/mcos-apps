@@ -24,7 +24,6 @@ APPS = {
     "libreoffice": ("LibreOffice", "Documents, spreadsheets and presentations", ("rpm", "libreoffice-writer")),
     "langpacks":   ("Language packs", "MC-OS in your own language", ("rpm", "kde-l10n")),
     "discord":     ("Discord", "Chat with friends", ("rpm", "discord")),
-    "atlauncher":  ("ATLauncher", "Minecraft launcher with modpacks", ("flatpak", "com.atlauncher.ATLauncher")),
     "steam":       ("Steam", "Games store and launcher", ("flatpak", "com.valvesoftware.Steam")),
     "blender":     ("Blender", "3D modelling and animation", ("flatpak", "org.blender.Blender")),
     "artcraft":    ("ArtCraft launcher", "Drawing, photo, video and design apps", ("rpm", "artcraft-launcher")),
@@ -33,7 +32,7 @@ APPS = {
 
 # Ticking a group ticks all of its apps.
 GROUPS = [
-    ("Games", "Discord, ATLauncher and Steam", ["discord", "atlauncher", "steam"]),
+    ("Games", "Discord and Steam", ["discord", "steam"]),
     ("Art", "Blender and the ArtCraft launcher", ["blender", "artcraft"]),
     ("Security", "KeePassXC password manager", ["keepassxc"]),
 ]

@@ -49,9 +49,6 @@ for app in "$@"; do
         keepassxc)
             stage "Installing KeePassXC…"
             dnf -y install keepassxc ;;
-        atlauncher)
-            stage "Installing ATLauncher…"
-            flatpak_install com.atlauncher.ATLauncher ;;
         blender)
             stage "Installing Blender…"
             flatpak_install org.blender.Blender ;;

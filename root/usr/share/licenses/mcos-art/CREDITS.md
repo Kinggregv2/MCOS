@@ -11,10 +11,9 @@ own license (the license texts are in this folder):
 | `/usr/share/icons/hicolor/*/apps/mcos-sandbox.png` | Breeze icon `preferences/32/preferences-security.svg` + MC OS logo | same | same |
 | `/usr/share/icons/hicolor/scalable/apps/mcos-update-available.svg` | Breeze icon `status/22/update-medium.svg` (`update-high`) + MC OS logo | same | same |
 | `/usr/share/plymouth/themes/mcos/box.png` | Plasma Breeze text field (`libplasma`, `widgets/lineedit.svg`: shape and colours) + MC OS logo | KDE | LGPL-2.0-or-later / LGPL-3.0 |
-| `/usr/share/plymouth/themes/mcos/background.png` | Plasma's default wallpaper "Hanabi" (`breeze`, `wallpapers/Next`), resized to 3840×2160 | Krystian Zajdel | CC-BY-SA-4.0 (`CC-BY-SA-4.0.txt`) |
 
 Sources: https://invent.kde.org/frameworks/breeze-icons (commit 6ff6747),
-https://invent.kde.org/plasma/breeze (commit cbe75f9), https://invent.kde.org/plasma/libplasma.
+https://invent.kde.org/plasma/libplasma.
 
-The modified icons and the unlock screen background are released under the same licenses as
+The modified icons and password box are released under the same licenses as
 the KDE originals above.

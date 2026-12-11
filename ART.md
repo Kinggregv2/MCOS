@@ -8,12 +8,13 @@ PNG unless noted; transparent background where it says "icon".
 
 | # | What | Put it at | Size | Until then |
 |---|---|---|---|---|
-| 1 | Desktop wallpaper (also the lock screen) | `root/usr/share/wallpapers/MCOS/contents/images/3840x2160.png` | 3840×2160 | Temporary Asset picture |
+| 1 | Desktop wallpaper (also the lock screen, and the start/unlock screen when #2 is missing) | `root/usr/share/wallpapers/MCOS/contents/images/3840x2160.png` | 3840×2160 | Temporary Asset picture |
 
 ## Nice to have
 
 | # | What | Put it at | Size | Until then |
 |---|---|---|---|---|
+| 2 | Start/unlock screen wallpaper, if it should differ from the desktop's (where the drive password is typed) | `root/usr/share/plymouth/themes/mcos/background.png` | 3840×2160, keep the middle calm | #1, else Temporary Asset picture |
 | 5 | "Sandboxing failed" wallpaper: shown only if a sandboxed program ever breaks out (see MC-OS Sandbox) | `root/usr/share/mcos/sandbox-failed.png` | 3840×2160 | plain red |
 | 9 | Boot menu background (the "Start MC OS" screen) | tell me, I'll add a spot | 1920×1080 | black |
 
@@ -29,9 +30,8 @@ logos are the MC OS logo.
 
 ## Done
 
-- Start/unlock screen: KDE Plasma's own wallpaper and Breeze password field, with the MC OS logo
-  (`root/usr/share/plymouth/themes/mcos/background.png`, `box.png`). Replace either file to change it;
-  delete `background.png` to use the desktop wallpaper (#1) there again
+- Start/unlock screen password field: KDE Breeze's, with the MC OS logo
+  (`root/usr/share/plymouth/themes/mcos/box.png`)
 - "Updates available" tray icon: KDE Breeze's, with the MC OS logo
   (`root/usr/share/icons/hicolor/scalable/apps/mcos-update-available.svg`)
 - MC-OS Update, MC-OS Apps, Change Password, MC-OS Sandbox icons: KDE Breeze's, with the MC OS logo

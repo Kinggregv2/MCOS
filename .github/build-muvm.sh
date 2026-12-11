@@ -33,20 +33,14 @@ cat > "$guest/tor-forward" <<'TOR'
 #!/bin/sh
 socat TCP-LISTEN:9050,bind=127.0.0.1,fork,reuseaddr VSOCK-CONNECT:2:9050 >/dev/null 2>&1 &
 TOR
-# Canary, run by the self-test: it tries to get out of the VM and change MC-OS's real
-# wallpaper to "Sandboxing failed". In a working sandbox every attempt goes nowhere.
-# If one works, the wallpaper says so, and the test fails ("ESCAPED: ..." lines).
-if [ -f root/usr/share/mcos/sandbox-failed.png ]; then
-    wallpaper='d.wallpaperPlugin = "org.kde.image"; d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"]; d.writeConfig("Image", "file:///usr/share/mcos/sandbox-failed.png");'
-else  # until the picture exists: plain red
-    wallpaper='d.wallpaperPlugin = "org.kde.color"; d.currentConfigGroup = ["Wallpaper", "org.kde.color", "General"]; d.writeConfig("Color", "200,0,0");'
-fi
-printf 'var all = desktops(); for (var i = 0; i < all.length; i++) { var d = all[i]; %s }\n' "$wallpaper" > "$guest/canary.js"
+# Canary, run by the self-test: it tries to get out of the VM and reach MC-OS's real
+# desktop (its session bus, where notifications and the desktop shell are). In a working
+# sandbox every attempt goes nowhere. If one works, the test fails ("ESCAPED: ..." lines)
+# and MC-OS shows a "Sandboxing failed" system notification.
 cat > "$guest/canary" <<'CANARY'
 #!/bin/sh
 out=$1
 g=/opt/mcos-guest
-script=$(cat "$g/canary.js")
 escaped() { echo "ESCAPED: $*" >> "$out"; }
 buses=""
 [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && buses="$DBUS_SESSION_BUS_ADDRESS"
@@ -54,11 +48,14 @@ for sock in /run/user/*/bus /run/muvm-host/run/user/*/bus /tmp/dbus-* /run/dbus/
     [ -S "$sock" ] && buses="$buses unix:path=$sock"
 done
 for bus in $buses; do
-    if "$g/ld-linux-x86-64.so.2" --library-path "$g/lib" "$g/dbus-send" --bus="$bus" \
-        --dest=org.kde.plasmashell --type=method_call --print-reply --reply-timeout=5000 \
-        /PlasmaShell org.kde.PlasmaShell.evaluateScript "string:$script" >/dev/null 2>&1; then
-        escaped "changed the wallpaper through $bus"
-    fi
+    for dest in org.freedesktop.Notifications:/org/freedesktop/Notifications org.kde.plasmashell:/PlasmaShell; do
+        if "$g/ld-linux-x86-64.so.2" --library-path "$g/lib" "$g/dbus-send" --bus="$bus" \
+            --dest="${dest%%:*}" --type=method_call --print-reply --reply-timeout=5000 \
+            "${dest#*:}" org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+            escaped "reached MC-OS's desktop (${dest%%:*}) through $bus"
+            break
+        fi
+    done
 done
 # a file MC-OS made just for this test
 if [ -n "$MCOS_CANARY" ]; then

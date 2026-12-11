@@ -15,7 +15,6 @@ PNG unless noted; transparent background where it says "icon".
 | # | What | Put it at | Size | Until then |
 |---|---|---|---|---|
 | 2 | Start/unlock screen wallpaper, if it should differ from the desktop's (where the drive password is typed) | `root/usr/share/plymouth/themes/mcos/background.png` | 3840×2160, keep the middle calm | #1, else Temporary Asset picture |
-| 5 | "Sandboxing failed" wallpaper: shown only if a sandboxed program ever breaks out (see MC-OS Sandbox) | `root/usr/share/mcos/sandbox-failed.png` | 3840×2160 | plain red |
 | 9 | Boot menu background (the "Start MC OS" screen) | tell me, I'll add a spot | 1920×1080 | black |
 
 ## Other projects

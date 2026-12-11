@@ -385,6 +385,28 @@ SELFTEST_SECONDS = 180
 ESCAPED_CODE = 3  # the canary got out of the VM
 
 
+def notify_escaped():
+    """Critical system notification: the self-test's canary got out of the sandbox."""
+    title = "Sandboxing failed"
+    body = ("A test program inside a sandbox reached your real system, so that sandbox is not "
+            "sealed off. Nothing from the package was run. Please report this.")
+    try:
+        subprocess.run(["notify-send", "--urgency=critical", "--app-name=MC-OS Sandbox",
+                        "--icon=mcos-sandbox", title, body], timeout=10, check=True)
+        return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:  # without notify-send: the same through D-Bus directly
+        subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications",
+                        "--object-path", "/org/freedesktop/Notifications",
+                        "--method", "org.freedesktop.Notifications.Notify",
+                        "MC-OS Sandbox", "0", "mcos-sandbox", title, body, "[]",
+                        "{'urgency': <byte 2>}", "0"],
+                       stdout=subprocess.DEVNULL, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def run_selftest(sandbox):
     """Boot the sandbox's VM once, offline, and check every app in it can start.
 
@@ -444,6 +466,7 @@ def run_selftest(sandbox):
         if not line.startswith(("RESULT ", "ESCAPED: ")):
             print(line)
     if escaped:
+        notify_escaped()
         print("\nSECURITY PROBLEM: a program inside the sandbox reached MC-OS itself:")
         for line in escaped:
             print("    " + line[len("ESCAPED: "):])

@@ -54,7 +54,10 @@
 		<!-- Apps added -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
 		<package name="audionodes"/>  <!-- Audio Nodes, from its GitHub release (mcos-repo) -->
-		<package name="podman"/>  <!-- MC-OS Sandbox: .deb and Arch packages run in containers -->
+		<!-- MC-OS Sandbox: other Linux packages run in their own small VM -->
+		<package name="podman"/>   <!-- builds each sandbox's files -->
+		<package name="muvm"/>     <!-- brings libkrun, its kernel and passt; MC-OS runs its patched build -->
+		<package name="tor"/>      <!-- "through Tor" internet for sandboxed apps -->
 		<package name="plasma-systemmonitor"/>  <!-- task manager: Ctrl+Shift+Esc, see root/etc/skel/.config/kglobalshortcutsrc -->
 
 		<!-- Media: VLC replaces the players; no paint app -->

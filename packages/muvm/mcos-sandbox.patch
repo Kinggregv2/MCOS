@@ -1,0 +1,203 @@
+diff --git a/crates/muvm/src/bin/muvm.rs b/crates/muvm/src/bin/muvm.rs
+index d865abe..28f36ba 100644
+--- a/crates/muvm/src/bin/muvm.rs
++++ b/crates/muvm/src/bin/muvm.rs
+@@ -3,7 +3,7 @@ use std::ffi::{c_char, CString};
+ use std::io::Write;
+ use std::os::fd::{IntoRawFd, OwnedFd};
+ use std::os::unix::ffi::OsStrExt as _;
+-use std::path::Path;
++use std::path::{Path, PathBuf};
+ use std::process::ExitCode;
+ use std::{env, fs};
+ 
+@@ -109,6 +109,8 @@ fn main() -> Result<ExitCode> {
+     }
+ 
+     let options = options().fallback_to_usage().run();
++    // MC-OS sandbox: the VM's filesystem is only this folder
++    let sandbox_root: Option<PathBuf> = options.root.clone();
+     let config = Configuration::parse_config_file()?;
+ 
+     let mut init_commands = options.init_commands;
+@@ -285,7 +287,12 @@ fn main() -> Result<ExitCode> {
+ 
+     {
+         // SAFETY: `root_path` is a pointer to a C-string literal.
+-        let err = unsafe { krun_set_root(ctx_id, c"/".as_ptr()) };
++        let root_path = CString::new(match &sandbox_root {
++            Some(root) => root.as_os_str().as_bytes().to_vec(),
++            None => b"/".to_vec(),
++        })
++        .context("Failed to process root path as it contains NUL characters")?;
++        let err = unsafe { krun_set_root(ctx_id, root_path.as_ptr()) };
+         if err < 0 {
+             let err = Errno::from_raw_os_error(-err);
+             return Err(err).context("Failed to configure root path");
+@@ -325,6 +332,24 @@ fn main() -> Result<ExitCode> {
+         }
+     }
+ 
++    // MC-OS sandbox: extra host sockets the guest may reach (e.g. Tor), and nothing else
++    // (kept alive until the VM starts, like the other socket paths)
++    let mut vsock_paths: Vec<CString> = Vec::new();
++    for (port, path) in &options.vsock_forward {
++        vsock_paths.push(
++            CString::new(path.as_os_str().as_bytes())
++                .context("Failed to process vsock path as it contains NUL characters")?,
++        );
++        // SAFETY: the pointer is to a `CString` in `vsock_paths`, which lives until the end
++        // of `main` (`krun_start_enter` never returns).
++        let err =
++            unsafe { krun_add_vsock_port(ctx_id, *port, vsock_paths.last().unwrap().as_ptr()) };
++        if err < 0 {
++            let err = Errno::from_raw_os_error(-err);
++            return Err(err).context("Failed to configure vsock forward");
++        }
++    }
++
+     let xdg_runtime_dir = env::var("XDG_RUNTIME_DIR").ok();
+     let pulse_path = pulse_path_from_pulse_server()
+         .or_else(|err| {
+@@ -410,9 +435,14 @@ fn main() -> Result<ExitCode> {
+     let uid = getuid().as_raw();
+ 
+     // Retain any host socket alias until the VM exits.
+-    let host_bus = xdg_runtime_dir
+-        .as_deref()
+-        .and_then(|path| discover_host_bus(Path::new(path)));
++    // (not in an MC-OS sandbox: the accessibility bus would show it the other apps' text)
++    let host_bus = if sandbox_root.is_some() {
++        None
++    } else {
++        xdg_runtime_dir
++            .as_deref()
++            .and_then(|path| discover_host_bus(Path::new(path)))
++    };
+     let atspi_socket = if let Some(host_bus) = &host_bus {
+         let host_path = host_bus.path();
+         let host_path_c = CString::new(host_path.as_os_str().as_bytes())
+@@ -435,11 +465,13 @@ fn main() -> Result<ExitCode> {
+         .and_then(|user| user.ok_or_else(|| anyhow!("requested entry not found")))
+         .with_context(|| format!("Failed to get user `{uid}` from user database"))?;
+ 
+-    let workdir_path = CString::new(
++    let workdir_path = CString::new(if sandbox_root.is_some() {
++        "/"
++    } else {
+         user.dir
+             .to_str()
+-            .expect("workdir_path should not contain invalid UTF-8"),
+-    )
++            .expect("workdir_path should not contain invalid UTF-8")
++    })
+     .expect("workdir_path should not contain NUL character");
+ 
+     {
+@@ -461,9 +493,11 @@ fn main() -> Result<ExitCode> {
+         }
+     }
+ 
+-    let muvm_guest_path = find_muvm_exec("muvm-guest")?;
+-
+-    let cwd = env::current_dir()?;
++    let (muvm_guest_path, cwd) = if sandbox_root.is_some() {
++        (PathBuf::from("/opt/mcos-guest/run"), PathBuf::from("/"))
++    } else {
++        (find_muvm_exec("muvm-guest")?, env::current_dir()?)
++    };
+     let display = env::var("DISPLAY").ok();
+     let guest_config = GuestConfiguration {
+         command: Launch {
+@@ -484,8 +518,11 @@ fn main() -> Result<ExitCode> {
+         user_init_commands: options.user_init_commands,
+         atspi_socket,
+     };
+-    let mut muvm_config_file = NamedTempFile::new()
+-        .context("Failed to create a temporary file to store the muvm guest config")?;
++    let mut muvm_config_file = match &sandbox_root {
++        Some(root) => NamedTempFile::new_in(root.join("tmp")),
++        None => NamedTempFile::new(),
++    }
++    .context("Failed to create a temporary file to store the muvm guest config")?;
+     write!(
+         muvm_config_file,
+         "{}",
+@@ -499,6 +536,17 @@ fn main() -> Result<ExitCode> {
+         .to_str()
+         .context("Temporary directory path contains invalid UTF-8")?
+         .to_owned();
++    // inside an MC-OS sandbox the guest sees the file at its path within the root
++    let muvm_config_path = match &sandbox_root {
++        Some(root) => format!(
++            "/{}",
++            Path::new(&muvm_config_path)
++                .strip_prefix(root)
++                .context("Guest config is not inside the sandbox root")?
++                .display()
++        ),
++        None => muvm_config_path,
++    };
+     let muvm_guest_args = vec![
+         muvm_guest_path
+             .to_str()
+diff --git a/crates/muvm/src/cli_options.rs b/crates/muvm/src/cli_options.rs
+index fc3ccf7..35d29b4 100644
+--- a/crates/muvm/src/cli_options.rs
++++ b/crates/muvm/src/cli_options.rs
+@@ -37,6 +37,8 @@ pub struct Options {
+     pub mem: Option<MiB>,
+     pub vram: Option<MiB>,
+     pub passt_socket: Option<PathBuf>,
++    pub root: Option<PathBuf>,
++    pub vsock_forward: Vec<(u32, PathBuf)>,
+     pub passt_args: Vec<String>,
+     pub fex_images: Vec<String>,
+     pub merged_rootfs: bool,
+@@ -132,6 +134,22 @@ pub fn options() -> OptionParser<Options> {
+         .short('m')
+         .help("Use merged rootfs for FEX (experimental)")
+         .switch();
++    let root = long("root")
++        .help(
++            "MC-OS sandbox: use DIR as the VM's whole filesystem. Nothing else from the host is
++    shared with the VM (no host files, no accessibility bus); the guest program is
++    started as /opt/mcos-guest/run inside DIR.",
++        )
++        .argument::<PathBuf>("DIR")
++        .optional();
++    let vsock_forward = long("vsock-forward")
++        .help("MC-OS sandbox: connect guest vsock PORT to the host unix socket PATH")
++        .argument::<String>("PORT:PATH")
++        .parse(|arg| {
++            let (port, path) = arg.split_once(':').ok_or("expected PORT:PATH")?;
++            Ok::<_, &str>((port.parse::<u32>().map_err(|_| "bad port")?, PathBuf::from(path)))
++        })
++        .many();
+     let passt_socket = long("passt-socket")
+         .help("Instead of starting passt, connect to passt socket at PATH")
+         .argument("PATH")
+@@ -202,6 +220,8 @@ pub fn options() -> OptionParser<Options> {
+         mem,
+         vram,
+         passt_socket,
++        root,
++        vsock_forward,
+         passt_args,
+         fex_images,
+         merged_rootfs,
+diff --git a/crates/muvm/src/guest/bin/muvm-guest.rs b/crates/muvm/src/guest/bin/muvm-guest.rs
+index eeba224..80b2091 100644
+--- a/crates/muvm/src/guest/bin/muvm-guest.rs
++++ b/crates/muvm/src/guest/bin/muvm-guest.rs
+@@ -88,7 +88,9 @@ fn main() -> Result<ExitCode> {
+             .unwrap_or_else(|| Ok(DEFAULT_UDEVD_PATH.to_owned()))?,
+     )
+     .spawn()
+-    .context("Failed to execute `systemd-udevd` as a child process")?;
++    // MC-OS sandboxes carry no udev: only the app and what it needs
++    .map(drop)
++    .unwrap_or_else(|err| eprintln!("systemd-udevd not started: {err}"));
+     // SAFETY: We are single-threaded at this point
+     env::remove_var("MUVM_UDEVD_PATH");
+ 

@@ -3,3 +3,5 @@ outdir/
 __pycache__/
 *.whl
 mcos-repo/
+root/usr/libexec/mcos-sandbox/
+root/usr/lib/mcos-sandbox/

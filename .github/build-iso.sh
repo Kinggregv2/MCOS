@@ -23,6 +23,9 @@ build_plasma_setup() {
 }
 build_plasma_setup
 
+# MC-OS Sandbox's VM launcher (patched muvm)
+.github/build-muvm.sh
+
 # (mcos-repo/ also holds Audio Nodes, built before this by .github/build-audionodes.sh)
 createrepo_c mcos-repo
 # RPMs from local-rpms/ go onto the system for MC-OS Apps to install on request

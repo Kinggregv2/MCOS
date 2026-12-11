@@ -24,6 +24,5 @@
 		<package name="fedora-release-kde-mobile"/>
 	</packages>
 	<packages type="image" patternType="plusRecommended" profiles="KDE-Desktop-Disk,KDE-Desktop-Live">
-		<package name="plasma-welcome-fedora"/>
 	</packages>
 </image>

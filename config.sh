@@ -108,8 +108,25 @@ PYEOF
 	# MC-OS Sandbox's file type for Arch packages
 	update-mime-database /usr/share/mime
 	# the start/unlock screen with the MC-OS look (art in its theme folder)
-	# start/unlock screen wallpaper: the user's background.png, else KDE's own "Next" wallpaper
+	# MC OS's desktop wallpaper (art/ART.md): the default for the desktop and the lock screen
+	mcos_wall=$(ls /usr/share/wallpapers/MCOS/contents/images/*.png /usr/share/wallpapers/MCOS/contents/images/*.jpg 2>/dev/null | sort -V | tail -n1)
+	if [ -n "$mcos_wall" ]; then
+		for d in /usr/share/plasma/look-and-feel/*/contents/defaults; do
+			[ -f "$d" ] || continue
+			if grep -q '^\[Wallpaper\]' "$d"; then
+				sed -i '/^\[Wallpaper\]/,/^\[/{s/^Image=.*/Image=MCOS/}' "$d"
+				grep -A3 '^\[Wallpaper\]' "$d" | grep -q '^Image=' || sed -i '/^\[Wallpaper\]/a Image=MCOS' "$d"
+			else
+				printf '\n[Wallpaper]\nImage=MCOS\n' >>"$d"
+			fi
+		done
+		printf '\n[Greeter][Wallpaper][org.kde.image][General]\nImage=file:///usr/share/wallpapers/MCOS/\n' >>/etc/xdg/kscreenlockerrc
+	fi
+	# start/unlock screen wallpaper: its own background.png, else the desktop's, else KDE's "Next"
 	theme=/usr/share/plymouth/themes/mcos
+	if [ ! -f "$theme/background.png" ] && [ -n "$mcos_wall" ] && [ "${mcos_wall##*.}" = png ]; then
+		cp "$mcos_wall" "$theme/background.png"
+	fi
 	if [ ! -f "$theme/background.png" ]; then
 		next=/usr/share/wallpapers/Next/contents/images/3840x2160.png
 		[ -f "$next" ] || next=$(ls /usr/share/wallpapers/Next/contents/images/*.png 2>/dev/null | sort -V | tail -n1)

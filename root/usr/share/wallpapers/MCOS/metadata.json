@@ -1,0 +1,8 @@
+{
+    "KPlugin": {
+        "Authors": [{ "Name": "MC OS" }],
+        "Id": "MCOS",
+        "License": "GPL-3.0-or-later",
+        "Name": "MC OS"
+    }
+}

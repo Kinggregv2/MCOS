@@ -68,6 +68,8 @@
 		<ignore name="dragon"/>
 		<ignore name="elisa-player"/>
 		<ignore name="kolourpaint"/>
+		<ignore name="plasma-welcome"/>  <!-- KDE's Welcome Center: not wanted -->
+		<ignore name="plasma-welcome-fedora"/>
 
 		<!-- Internet: no browser (MC-OS will ship its own), no email/PIM -->
 		<ignore name="firefox"/>

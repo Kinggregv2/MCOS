@@ -53,6 +53,7 @@
 
 		<!-- Apps added -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
+		<!-- MCBROWSER: becomes the MC-Browser package when .github/build-iso.sh finds its release -->
 		<package name="audionodes"/>  <!-- Audio Nodes, from its GitHub release (mcos-repo) -->
 		<!-- MC-OS Sandbox: other Linux packages run in their own small VM -->
 		<package name="podman"/>   <!-- builds each sandbox's files -->

@@ -112,6 +112,10 @@ PYEOF
 	# KDE's Users page changes only the login password, which would leave the
 	# drive on the old one: hide it; MC-OS "Change Password" changes both
 	printf '\n[KDE Control Module Restrictions]\nkcm_users=false\n' >>/etc/xdg/kdeglobals
+	# MC-Browser is the web browser (also for the taskbar's browser button)
+	if [ -f /usr/share/applications/mcbrowser.desktop ]; then
+		printf '\n[General]\nBrowserApplication=mcbrowser.desktop\n' >>/etc/xdg/kdeglobals
+	fi
 fi
 
 #======================================

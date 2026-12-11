@@ -34,3 +34,8 @@ audio/webm=org.videolan.VLC.desktop;vlc.desktop;
 application/ogg=org.videolan.VLC.desktop;vlc.desktop;
 audio/x-mpegurl=org.videolan.VLC.desktop;vlc.desktop;
 application/vnd.apple.mpegurl=org.videolan.VLC.desktop;vlc.desktop;
+# MC-Browser (.github/build-iso.sh adds it from its GitHub release)
+text/html=mcbrowser.desktop;
+application/xhtml+xml=mcbrowser.desktop;
+x-scheme-handler/http=mcbrowser.desktop;
+x-scheme-handler/https=mcbrowser.desktop;

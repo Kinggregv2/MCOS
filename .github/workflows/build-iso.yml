@@ -29,6 +29,17 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq rpm
           .github/build-audionodes.sh
 
+      - name: Download MC-Browser
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p mcos-repo
+          if gh release download -R Kinggregv2/MC-Browser --pattern '*.x86_64.rpm' -D mcos-repo --clobber; then
+            ls -l mcos-repo/*.rpm
+          else
+            echo "::warning::MC-Browser has no GitHub release with an .x86_64.rpm yet: this ISO has no web browser"
+          fi
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet "$DOTNET_ROOT" /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL

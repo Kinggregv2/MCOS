@@ -26,7 +26,11 @@ build_plasma_setup
 # MC-OS Sandbox's VM launcher (patched muvm)
 .github/build-muvm.sh
 
-# (mcos-repo/ also holds Audio Nodes, built before this by .github/build-audionodes.sh)
+# (mcos-repo/ also holds Audio Nodes, built before this by .github/build-audionodes.sh,
+# and MC-Browser, downloaded from its latest GitHub release)
+if compgen -G 'mcos-repo/mcbrowser-*.rpm' >/dev/null; then
+    sed -i 's|^\(\s*\)<!-- MCBROWSER:.*-->$|\1<package name="mcbrowser"/>  <!-- MC-Browser, the web browser -->|' teams/mcos.xml
+fi
 createrepo_c mcos-repo
 # RPMs from local-rpms/ go onto the system for MC-OS Apps to install on request
 install -Dm644 -t root/usr/share/mcos/packages local-rpms/*.rpm

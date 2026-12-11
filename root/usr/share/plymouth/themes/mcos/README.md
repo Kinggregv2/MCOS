@@ -9,7 +9,7 @@ Put your art in this folder (all optional, PNG):
 |------------------|----------------------------------------------|-----------------------------------------------|
 | `background.png` | full-screen wallpaper (cropped to fit)       | 3840×2160 (16:9), keep the middle uncluttered |
 | `box.png`        | password box; the dots are drawn dark on it  | about 360×44                                  |
-| `logo.png`       | logo or avatar above the box                 | about 128×128                                 |
+| `logo.png`       | logo or avatar above the box (now: MC-OS logo) | about 128×128                               |
 
 Without `box.png` the dots are drawn white straight on the wallpaper; without
 `background.png` the screen is dark grey.

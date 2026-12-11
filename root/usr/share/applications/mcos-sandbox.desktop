@@ -3,6 +3,6 @@ Type=Application
 Name=Open in sandbox
 Comment=Run a program in its own small virtual machine, sealed off from the rest of the computer
 Exec=/usr/bin/mcos-sandbox open %f
-Icon=security-high
+Icon=mcos
 NoDisplay=true
 MimeType=application/vnd.debian.binary-package;application/x-deb;application/x-mcos-arch-package;application/x-rpm;

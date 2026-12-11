@@ -109,6 +109,9 @@ PYEOF
 	update-mime-database /usr/share/mime
 	# the start/unlock screen with the MC-OS look (art in its theme folder)
 	plymouth-set-default-theme mcos
+	# the MC-OS logo as the system's logo (KDE's "About this System", ...)
+	sed -i '/^LOGO=/d' /usr/lib/os-release && echo 'LOGO=mcos' >>/usr/lib/os-release
+	gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || :
 	# KDE's Users page changes only the login password, which would leave the
 	# drive on the old one: hide it; MC-OS "Change Password" changes both
 	printf '\n[KDE Control Module Restrictions]\nkcm_users=false\n' >>/etc/xdg/kdeglobals

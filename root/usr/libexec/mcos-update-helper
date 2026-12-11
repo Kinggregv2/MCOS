@@ -41,6 +41,8 @@ update_all() {
         flatpak uninstall -y --noninteractive --unused --system || true
     fi
 
+    update_firmware
+
     if (( ${#RPMS[@]} )); then
         stage "Updating programs from GitHub…"
         install_rpms || return 1
@@ -48,6 +50,25 @@ update_all() {
 
     needs_restart && echo "@@ RESTART"
     stage "Done."
+}
+
+# Firmware of the computer's parts (BIOS/UEFI, SSD, dock, ...) from the vendors, through fwupd.
+# Never stops the rest of the update; some firmware is installed during the next restart.
+update_firmware() {
+    command -v fwupdmgr >/dev/null || return 0
+    stage "Updating firmware…"
+    fwupdmgr refresh --force >/dev/null 2>&1 || true
+    local out rc
+    out=$(fwupdmgr update --assume-yes --no-reboot-check 2>&1); rc=$?
+    echo "$out"
+    # exit code 2: nothing to update
+    if (( rc != 0 && rc != 2 )); then
+        echo "Firmware update didn't work this time; it will be tried again next update."
+    fi
+    if grep -qi "reboot\|restart" <<<"$out" && (( rc == 0 )); then
+        echo "@@ RESTART"
+    fi
+    return 0
 }
 
 # Only updates programs that are already installed; works on root's own copy of the files.

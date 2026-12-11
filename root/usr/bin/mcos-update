@@ -5,6 +5,7 @@
 # - all system packages: apps, the kernel, drivers (NVIDIA modules are
 #   rebuilt by akmods automatically), Discord, firmware packages
 # - Flatpak apps (system and the user's own)
+# - firmware of the computer's parts (fwupd)
 # - MC-OS itself, when a new MC-OS version (a newer Fedora base) is out
 # - MC-Browser, Audio Nodes, and programs downloaded from GitHub releases
 #   (sandboxed or installed .rpm), from
@@ -207,7 +208,10 @@ class Tray:
         self.checker.start("sh", ["-c",
             "n=$(dnf -q check-upgrade --refresh 2>/dev/null | grep -c '^[^ ]'); "
             "f=$(flatpak remote-ls --updates 2>/dev/null | wc -l); "
-            f"g=$({GITHUB_APPS} count 2>/dev/null || echo 0); echo $((n+f+g))"])
+            f"g=$({GITHUB_APPS} count 2>/dev/null || echo 0); "
+            "w=$(fwupdmgr get-updates --json 2>/dev/null | python3 -c 'import json,sys; "
+            "print(sum(len(d.get(\"Releases\", [])) > 0 for d in json.load(sys.stdin).get(\"Devices\", [])))' "
+            "2>/dev/null || echo 0); echo $((n+f+g+w))"])
 
     def checked(self, *_):
         try:

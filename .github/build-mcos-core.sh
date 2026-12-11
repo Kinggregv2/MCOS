@@ -68,7 +68,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/libexec/mcos-branding >/dev/null 2>&1 || :
 
 # new or updated Fedora wallpapers/backgrounds get the placeholder too
-%filetriggerin -- /usr/share/backgrounds /usr/share/wallpapers /usr/share/icons/hicolor /usr/share/pixmaps
+%filetriggerin -- /usr/share/backgrounds /usr/share/wallpapers /usr/share/icons/hicolor /usr/share/pixmaps /usr/share/cockpit
 /usr/libexec/mcos-branding >/dev/null 2>&1 || :
 
 %files

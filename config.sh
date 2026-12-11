@@ -108,6 +108,8 @@ PYEOF
 	# MC-OS Sandbox's file type for Arch packages
 	update-mime-database /usr/share/mime
 	# the start/unlock screen with the MC-OS look (art in its theme folder)
+	# MC OS green as KDE's accent colour (buttons, highlights, selections)
+	printf '\n[General]\nAccentColor=74,158,47\naccentColorFromWallpaper=false\n' >>/etc/xdg/kdeglobals
 	# MC OS's desktop wallpaper (art/ART.md): the default for the desktop and the lock screen
 	mcos_wall=$(ls /usr/share/wallpapers/MCOS/contents/images/*.png /usr/share/wallpapers/MCOS/contents/images/*.jpg 2>/dev/null | sort -V | tail -n1 || true)
 	if [ -n "$mcos_wall" ]; then

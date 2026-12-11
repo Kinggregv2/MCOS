@@ -5,6 +5,7 @@
 # (fedora-logos, fedora-release*), so updates never bring the Fedora branding back.
 import base64
 import glob
+import gzip
 import os
 import re
 import struct
@@ -123,6 +124,47 @@ def replace_picture(path, source):
         picture.save(f, kind)
 
 
+# MC OS green (from the logo) for the installer, instead of Fedora's blue
+GREEN_CSS = """
+/* MC OS green */
+:root {
+  --pf-t--global--color--brand--default: #3f8f2a;
+  --pf-t--global--color--brand--hover: #33761f;
+  --pf-t--global--color--brand--clicked: #33761f;
+  --pf-t--global--text--color--link--default: #33761f;
+  --pf-t--global--text--color--link--hover: #285f18;
+  --pf-t--global--border--color--clicked: #3f8f2a;
+  --pf-v5-global--primary-color--100: #3f8f2a;
+  --pf-v5-global--primary-color--200: #33761f;
+  --pf-v5-global--link--Color: #33761f;
+  --pf-v5-global--link--Color--hover: #285f18;
+}
+#anaconda-header-bar, .pf-v6-c-masthead, .pf-v5-c-masthead {
+  background: linear-gradient(90deg, #33761f, #6dbe45) !important;
+}
+"""
+GREEN_MARK = "/* MC OS green */"
+
+
+def green_css():
+    files = glob.glob("/usr/share/cockpit/branding/*/branding.css*") + \
+        glob.glob("/usr/share/cockpit/anaconda-webui/*.css*")
+    for f in files:
+        try:
+            if f.endswith(".gz"):
+                text = gzip.open(f, "rt").read()
+                if GREEN_MARK not in text:
+                    with gzip.open(f, "wt") as out:
+                        out.write(text + GREEN_CSS)
+            elif f.endswith(".css"):
+                text = open(f).read()
+                if GREEN_MARK not in text:
+                    with open(f, "a") as out:
+                        out.write(GREEN_CSS)
+        except OSError:
+            pass
+
+
 def os_release():
     path = os.path.realpath("/usr/lib/os-release")
     try:
@@ -151,6 +193,7 @@ def main():
                 replace_picture(f, PLACEHOLDER)
             except (OSError, ImportError):
                 pass
+    green_css()
     os_release()
     subprocess.run(["gtk-update-icon-cache", "-f", "-q", ICONS], stderr=subprocess.DEVNULL, check=False)
 

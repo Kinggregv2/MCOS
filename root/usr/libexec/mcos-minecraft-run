@@ -5,8 +5,8 @@
 #  1. sets Prism Launcher's shared-keybind hooks (/usr/libexec/mcos-minecraft-setup)
 #  2. opens the MC OS launcher (mcos-launcher): the player's mods, packs and updates live
 #     there; on Play it puts them into a Prism Launcher instance and has Prism start the
-#     game (Prism is unmodified, so its Microsoft sign-in works).
-#     Without the MC OS launcher installed, Prism Launcher's own window opens instead.
+#     game (Prism is unmodified, so its Microsoft sign-in works). Prism itself stays
+#     out of sight: no menu entry (root/usr/local/share/applications/) and no console.
 #  3. when the game and launchers have closed: Play again, Desktop (back to the login
 #     screen, to pick the Plasma session) or Shut down.
 
@@ -22,7 +22,6 @@ from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWid
 
 SETUP = "/usr/libexec/mcos-minecraft-setup"
 LAUNCHER = shutil.which("mcos-launcher")
-PRISM = shutil.which("prismlauncher")
 
 
 def prism_running():
@@ -45,9 +44,6 @@ class Play(QThread):
             # the MC OS launcher may close once Prism has the game: wait for Prism too
             while prism_running():
                 time.sleep(2)
-            return
-        if PRISM:
-            subprocess.run([PRISM])
 
 
 class Screen(QWidget):
@@ -108,7 +104,7 @@ class Screen(QWidget):
         self.job.start()
 
     def menu(self):
-        self.label.setText("" if (LAUNCHER or PRISM) else "No Minecraft launcher is installed.")
+        self.label.setText("" if LAUNCHER else "The MC OS launcher is not installed yet.")
         for b in self.buttons:
             b.show()
         self.showFullScreen()

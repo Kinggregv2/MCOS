@@ -1,0 +1,41 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: the Minecraft updater. Runs at every boot (mcos-minecraft-updater.service, a user
+# service started at login) and checks every MCOS launcher instance against Modrinth:
+# mod updates, and whether every mod is out for a newer Minecraft version. The updates are
+# tried in a hidden copy of the instance, started offline through Prism Launcher on a
+# virtual screen; they're only kept if the game doesn't crash.
+#
+# The updater itself is part of the MCOS launcher, which writes the script this runs
+# (~/.local/share/mcos/minecraft-updater/run) every time it starts.
+#
+#   mcos-minecraft-updater [check]     check, test and put in updates (once per boot)
+#   mcos-minecraft-updater apply       only put in updates already tested (takes seconds)
+#   mcos-minecraft-updater sync-prism  write every launcher instance into Prism Launcher
+set -uo pipefail
+
+run="${XDG_DATA_HOME:-$HOME/.local/share}/mcos/minecraft-updater/run"
+if [[ ! -x $run ]]; then
+    echo "The MCOS launcher hasn't been started yet, so there's nothing to update"
+    exit 0
+fi
+
+mode=${1:-check}
+case $mode in
+check)
+    # wait (up to 3 minutes) for the internet after boot
+    for _ in $(seq 90); do
+        getent hosts api.modrinth.com >/dev/null 2>&1 && break
+        sleep 2
+    done
+    # out of the way of whatever the player is doing
+    exec nice -n 19 ionice -c 3 "$run" check --once-per-boot
+    ;;
+apply | sync-prism)
+    exec "$run" "$mode"
+    ;;
+*)
+    echo "usage: mcos-minecraft-updater [check|apply|sync-prism]" >&2
+    exit 2
+    ;;
+esac

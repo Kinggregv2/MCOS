@@ -1,0 +1,14 @@
+[Unit]
+Description=MC-OS Minecraft updater (tests mod updates in a hidden game, keeps them if it doesn't crash)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/mcos-minecraft-updater check
+Nice=19
+IOSchedulingClass=idle
+# a test of a new Minecraft version downloads it and runs with software rendering
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

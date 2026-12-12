@@ -34,7 +34,13 @@ build_plasma_setup
 if compgen -G 'mcos-repo/mcbrowser-*.rpm' >/dev/null; then
     sed -i 's|^\(\s*\)<!-- MCBROWSER:.*-->$|\1<package name="mcbrowser"/>  <!-- MC-Browser, the web browser -->|' teams/mcos.xml
 fi
+if compgen -G 'mcos-repo/mcos-launcher-*.rpm' >/dev/null; then
+    sed -i 's|^\(\s*\)<!-- MCOSLAUNCHER:.*-->$|\1<package name="mcos-launcher"/>  <!-- the MC OS launcher -->|' teams/mcos.xml
+fi
 createrepo_c mcos-repo
+# Prism Launcher's Copr key, which kiwi checks its packages against (teams/mcos.xml)
+curl -fsSL -o /tmp/prismlauncher-copr.gpg \
+    https://download.copr.fedorainfracloud.org/results/g3tchoo/prismlauncher/pubkey.gpg
 # RPMs from local-rpms/ go onto the system for MC-OS Apps to install on request
 install -Dm644 -t root/usr/share/mcos/packages local-rpms/*.rpm
 # kiwi 11 dropped --color-output, which Fedora's wrapper still passes

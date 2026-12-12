@@ -1,0 +1,49 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: one set of keybind profiles for every Minecraft instance. Sets Prism Launcher's
+# global PreLaunchCommand / PostExitCommand to /usr/libexec/mcos-minecraft-keybinds, so
+# every game Prism starts (whichever instance, made by the MC OS launcher or by hand)
+# picks up the shared Kinggregv2/multi-keybinds profiles and saves its changes back.
+# A command the user set there themselves is kept. Run at the start of each session.
+
+import os
+import sys
+
+DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+PRISM = os.path.join(DATA, "PrismLauncher")
+KEYBINDS = "/usr/libexec/mcos-minecraft-keybinds"
+
+
+def set_ini(path, values, only_if_empty_or=None):
+    """Sets keys in a Prism .cfg file (QSettings ini, or the older flat key=value form),
+    keeping every other line. A key the user already set to something else is kept
+    when only_if_empty_or says which old values may be replaced."""
+    lines = open(path).read().splitlines() if os.path.exists(path) else ["[General]"]
+    for key, value in values.items():
+        for i, line in enumerate(lines):
+            if line.split("=", 1)[0].strip() == key:
+                old = line.split("=", 1)[1] if "=" in line else ""
+                if only_if_empty_or is None or old.strip() == "" or only_if_empty_or(old):
+                    lines[i] = f"{key}={value}"
+                break
+        else:
+            at = lines.index("[General]") + 1 if "[General]" in lines else len(lines)
+            lines.insert(at, f"{key}={value}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".mcos-tmp"
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, path)
+
+
+def set_hooks():
+    # No quotes in the values: Prism gives the commands $INST_MC_DIR in their environment.
+    set_ini(os.path.join(PRISM, "prismlauncher.cfg"), {
+        "PreLaunchCommand": f"{KEYBINDS} pull",
+        "PostExitCommand": f"{KEYBINDS} push",
+    }, only_if_empty_or=lambda old: KEYBINDS in old)
+
+
+if __name__ == "__main__":
+    set_hooks()
+    sys.exit(0)

@@ -1,0 +1,11 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: the "MC OS (Minecraft)" login session (root/usr/share/wayland-sessions/).
+# No desktop: gamescope shows one fullscreen window at a time, and that is Minecraft
+# (or, around it, Prism Launcher's sign-in and MC-OS's small menu).
+# Pick it once on the login screen; the login screen remembers it.
+set -u
+# Prism Launcher and the menu are Qt apps: run them through gamescope's X server
+export QT_QPA_PLATFORM=xcb
+export SDL_VIDEODRIVER=x11
+exec gamescope --fullscreen -- /usr/libexec/mcos-minecraft-run

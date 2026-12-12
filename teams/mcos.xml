@@ -23,6 +23,15 @@
 		</source>
 	</repository>
 
+	<!-- Prism Launcher, unmodified, from its official Copr (prismlauncher.org/download/linux).
+	     Its key is fetched by .github/build-iso.sh; the installed system keeps it through
+	     root/etc/yum.repos.d/mcos-prismlauncher.repo so MC-OS Update brings Prism's updates. -->
+	<repository type="rpm-md" alias="prismlauncher">
+		<source path="https://download.copr.fedorainfracloud.org/results/g3tchoo/prismlauncher/fedora-$releasever-$basearch/">
+			<signing key="file:///tmp/prismlauncher-copr.gpg"/>
+		</source>
+	</repository>
+
 	<!-- Packages MC-OS rebuilds itself (made by .github/build-iso.sh), e.g. plasma-setup -->
 	<repository type="rpm-md" alias="mcos" priority="1" package_gpgcheck="false">
 		<source path="this://./mcos-repo"/>
@@ -63,6 +72,12 @@
 		<package name="fwupd"/>    <!-- firmware updates, done by MC-OS Update -->
 		<package name="tor"/>      <!-- "through Tor" internet for sandboxed apps -->
 		<package name="plasma-systemmonitor"/>  <!-- task manager: Ctrl+Shift+Esc, see root/etc/skel/.config/kglobalshortcutsrc -->
+
+		<!-- Minecraft, console style: the "MC OS" login session (root/usr/bin/mcos-minecraft-session) -->
+		<package name="prismlauncher"/>     <!-- unmodified, so its Microsoft sign-in works -->
+		<package name="java-25-openjdk"/>   <!-- Minecraft 26.x needs Java 25 (Prism downloads older ones itself) -->
+		<package name="gamescope"/>         <!-- fullscreen game compositor the session runs in -->
+		<!-- MCOSLAUNCHER: becomes the MC OS launcher package when .github/build-iso.sh finds its release -->
 
 		<!-- Media: VLC replaces the players; no paint app -->
 		<ignore name="dragon"/>

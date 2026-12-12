@@ -1,0 +1,12 @@
+# Prism Launcher, unmodified, from its official Copr (https://prismlauncher.org/download/linux).
+# Kept on so MC-OS Update installs Prism's updates.
+[copr:copr.fedorainfracloud.org:g3tchoo:prismlauncher]
+name=Prism Launcher (Copr g3tchoo/prismlauncher)
+baseurl=https://download.copr.fedorainfracloud.org/results/g3tchoo/prismlauncher/fedora-$releasever-$basearch/
+type=rpm-md
+skip_if_unavailable=True
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/g3tchoo/prismlauncher/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+enabled_metadata=1

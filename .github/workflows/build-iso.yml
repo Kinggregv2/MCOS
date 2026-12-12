@@ -40,6 +40,17 @@ jobs:
             echo "::warning::MC-Browser has no GitHub release with an .x86_64.rpm yet: this ISO has no web browser"
           fi
 
+      - name: Download MC OS Launcher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p mcos-repo
+          if gh release download -R Kinggregv2/MCOS-launcher --pattern '*.rpm' -D mcos-repo --clobber; then
+            ls -l mcos-repo/*.rpm
+          else
+            echo "::warning::MC OS Launcher has no GitHub release with an .rpm yet: the Minecraft session opens Prism Launcher instead"
+          fi
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL

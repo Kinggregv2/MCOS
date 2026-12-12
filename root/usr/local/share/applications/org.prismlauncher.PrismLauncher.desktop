@@ -1,0 +1,8 @@
+# MC-OS: Prism Launcher only runs the game behind the MC OS launcher, so it has no
+# menu entry. This copy comes first on the search path (/usr/local/share before
+# /usr/share), so Prism's own updates don't bring the entry back.
+[Desktop Entry]
+Type=Application
+Name=Prism Launcher
+Exec=prismlauncher %U
+NoDisplay=true

@@ -1,0 +1,132 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: what the "MC OS (Minecraft)" session runs inside gamescope (mcos-minecraft-session).
+#
+#  1. sets Prism Launcher's shared-keybind hooks (/usr/libexec/mcos-minecraft-setup)
+#  2. opens the MC OS launcher (mcos-launcher): the player's mods, packs and updates live
+#     there; on Play it puts them into a Prism Launcher instance and has Prism start the
+#     game (Prism is unmodified, so its Microsoft sign-in works). Prism itself stays
+#     out of sight: no menu entry (root/usr/local/share/applications/) and no console.
+#  3. when the game and launchers have closed: Play again, Desktop (back to the login
+#     screen, to pick the Plasma session) or Shut down.
+
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
+
+SETUP = "/usr/libexec/mcos-minecraft-setup"
+LAUNCHER = shutil.which("mcos-launcher")
+
+
+def prism_running():
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "prismlauncher"],
+                          stdout=subprocess.DEVNULL).returncode == 0
+
+
+class Prepare(QThread):
+    line = pyqtSignal(str)
+
+    def run(self):
+        self.line.emit("Starting…")
+        subprocess.run([SETUP])
+
+
+class Play(QThread):
+    def run(self):
+        if LAUNCHER:
+            subprocess.run([LAUNCHER])
+            # the MC OS launcher may close once Prism has the game: wait for Prism too
+            while prism_running():
+                time.sleep(2)
+
+
+class Screen(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setStyleSheet("""
+            QWidget { background: black; color: white; }
+            QPushButton { font-size: 28px; padding: 18px 60px; border: 2px solid #555;
+                          border-radius: 10px; background: #1b1b1b; }
+            QPushButton:focus { border-color: white; background: #2e2e2e; }
+        """)
+        lay = QVBoxLayout(self)
+        lay.addStretch()
+        self.label = QLabel("")
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label.setFont(QFont(self.font().family(), 22))
+        self.label.setWordWrap(True)
+        lay.addWidget(self.label)
+        self.buttons = []
+        for text, slot in (("Play again", self.play),
+                           ("Desktop", self.desktop),
+                           ("Shut down", self.shutdown)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            b.hide()
+            lay.addWidget(b, alignment=Qt.AlignmentFlag.AlignCenter)
+            self.buttons.append(b)
+        lay.addStretch()
+        self.showFullScreen()
+        self.prepare()
+
+    def keyPressEvent(self, e):
+        k = e.key()
+        if k in (Qt.Key.Key_Down, Qt.Key.Key_Tab):
+            self.focusNextChild()
+        elif k in (Qt.Key.Key_Up, Qt.Key.Key_Backtab):
+            self.focusPreviousChild()
+        elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            w = self.focusWidget()
+            if isinstance(w, QPushButton):
+                w.click()
+        else:
+            super().keyPressEvent(e)
+
+    def prepare(self):
+        for b in self.buttons:
+            b.hide()
+        self.label.setText("Starting…")
+        self.job = Prepare()
+        self.job.line.connect(self.label.setText)
+        self.job.finished.connect(self.start)
+        self.job.start()
+
+    def start(self):
+        self.hide()
+        self.job = Play()
+        self.job.finished.connect(self.menu)
+        self.job.start()
+
+    def menu(self):
+        self.label.setText("" if LAUNCHER else "The MC OS launcher is not installed yet.")
+        for b in self.buttons:
+            b.show()
+        self.showFullScreen()
+        self.activateWindow()
+        self.buttons[0].setFocus()
+
+    def play(self):
+        self.prepare()
+
+    def desktop(self):
+        QApplication.quit()  # the session ends: back to the login screen
+
+    def shutdown(self):
+        subprocess.Popen(["systemctl", "poweroff"])
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("MC OS")
+    w = Screen()  # noqa: F841
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

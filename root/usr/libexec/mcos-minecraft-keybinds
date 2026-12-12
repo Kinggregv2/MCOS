@@ -1,0 +1,26 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: one set of keybind profiles (Kinggregv2/multi-keybinds) for every Minecraft
+# instance. Prism Launcher runs this before and after each game (its global
+# PreLaunchCommand / PostExitCommand, set by mcos-minecraft-setup) with the instance's
+# game folder in $INST_MC_DIR:
+#   mcos-minecraft-keybinds pull   newer shared profiles -> this instance
+#   mcos-minecraft-keybinds push   this instance's changes -> shared profiles
+# The mods replace their files when saving, so a symlink would not survive: copy instead.
+set -euo pipefail
+shared=${XDG_DATA_HOME:-$HOME/.local/share}/mcos/minecraft/keybinds
+dir=${2:-${INST_MC_DIR:-}}
+[[ -n $dir && -d $dir ]] || { echo "mcos-minecraft-keybinds: no instance folder" >&2; exit 0; }
+mkdir -p "$shared" "$dir/config"
+for f in keybindprofiles.json multikeybinds.json; do
+    case ${1:-} in
+        pull) src=$shared/$f dst=$dir/config/$f ;;
+        push) src=$dir/config/$f dst=$shared/$f ;;
+        *) echo "usage: mcos-minecraft-keybinds pull|push [GAME_DIR]" >&2; exit 2 ;;
+    esac
+    # -p keeps the time, so an unchanged file is not copied back the other way
+    if [[ -s $src && ( ! -e $dst || $src -nt $dst ) ]]; then
+        cp -p "$src" "$dst.mcos-tmp" && mv -f "$dst.mcos-tmp" "$dst"
+    fi
+done
+exit 0

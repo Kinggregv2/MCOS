@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=MC OS (Minecraft)
-Comment=Starts straight into Minecraft, fullscreen, with controller support
+Comment=Fullscreen Minecraft menu: play, or run a Minecraft server
 Exec=/usr/bin/mcos-minecraft-session
 TryExec=/usr/bin/gamescope
 DesktopNames=MCOS

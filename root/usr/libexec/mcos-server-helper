@@ -1,0 +1,132 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: the "Run Minecraft server" button's helper (started by /usr/libexec/mcos-minecraft-run).
+# Runs as root through pkexec (org.mcos.server).
+#
+#   install        installs the playit.gg agent and AMP (CubeCoders). Reads two lines on
+#                  stdin: the AMP panel login the player chose (username, password).
+#   playit-setup   links this computer to the player's playit.gg account: prints the
+#                  claim link ("@@ CLAIM <url>") and waits until they've signed in and
+#                  accepted it there.
+#
+# Neither the playit.gg account nor the AMP product key is ever made or entered here:
+# the player signs in on playit.gg's own page and types the key into AMP's own page.
+# Lines starting "## " name the current stage for the window, "@@ " lines are for it too.
+set -uo pipefail
+export LANG=C.UTF-8
+
+STATE=/var/lib/mcos-server       # installed, playit-claimed, amp-url
+LOGDIR=/var/log/mcos-server      # getamp's log ends up here
+GETAMP=https://raw.githubusercontent.com/CubeCoders/AMP/master/Scripts/getamp.sh
+PLAYIT_RPM=https://github.com/playit-cloud/playit-agent/releases/latest/download
+
+stage() { echo "## $*"; }
+die() { stage "$*"; exit 1; }
+
+retry() {
+    local i
+    for i in 1 2 3; do
+        "$@" && return 0
+        (( i < 3 )) && { echo "(didn't work, trying again in 15 seconds)"; sleep 15; }
+    done
+    return 1
+}
+
+wait_for_internet() {
+    if command -v nm-online >/dev/null && ! nm-online -q -t 2; then
+        stage "Waiting for the internet…"
+        nm-online -q -t 120 || echo "No internet connection; trying anyway."
+    fi
+}
+
+install_playit() {
+    if rpm -q playit >/dev/null 2>&1; then
+        echo "playit.gg agent already installed."
+    else
+        stage "Installing playit.gg…"
+        local arch
+        arch=$(uname -m)
+        case $arch in x86_64|aarch64) ;; *) die "playit.gg has no package for $arch." ;; esac
+        retry dnf -y install "$PLAYIT_RPM/playit_$arch.rpm" || die "Couldn't install playit.gg."
+    fi
+    systemctl enable --now playit.service || die "Couldn't start playit.gg."
+}
+
+amp_url() {
+    # AMP's panel port: 8080 unless getamp had to pick the next free one
+    local port
+    port=$(su -l amp -c "ampinstmgr status" 2>/dev/null | grep ADS | grep -Eo '[0-9]{4,5}' | head -n1)
+    echo "http://127.0.0.1:${port:-8080}/" > "$STATE/amp-url"
+}
+
+read_login() {
+    IFS= read -r user || true
+    IFS= read -r pass || true
+    # getamp passes these through `su -c "... \"$pass\""`, so keep them shell-safe
+    [[ $user =~ ^[A-Za-z0-9_.-]{1,32}$ ]] || die "The AMP username can only use letters, numbers, . _ and -."
+    [[ ${#pass} -ge 8 && $pass != *[\"\$\`\\[:space:]]* ]] ||
+        die "The AMP password needs 8 or more characters, without spaces, quotes, \$, \` or \\."
+}
+
+install_amp() {
+    stage "Installing AMP (this takes a while)…"
+    local dir rc
+    dir=$(mktemp -d) || die "Couldn't make a temporary folder."
+    retry curl -fsSL -o "$dir/getamp.sh" "$GETAMP" || { rm -rf "$dir"; die "Couldn't download AMP's installer."; }
+    mkdir -p "$LOGDIR"
+    # getamp.sh is CubeCoders' own installer; these are its answers for an unattended run.
+    # AMP's panel only listens on this computer (127.0.0.1): friends join the Minecraft
+    # server through playit.gg, not the panel.
+    (cd "$dir" && HOME=$LOGDIR USE_ANSWERS=1 \
+        ANSWER_SYSPASSWORD="$(cat /proc/sys/kernel/random/uuid)" \
+        ANSWER_AMPUSER="$user" ANSWER_AMPPASS="$pass" \
+        ANSWER_INSTALLJAVA=y ANSWER_INSTALL32BITLIBS=n \
+        ANSWER_INSTALLPODMAN=n ANSWER_INSTALLDOCKER=n \
+        ANSWER_HTTPS=n ANSWER_EMAIL= AMP_ADS_IP=127.0.0.1 \
+        bash ./getamp.sh </dev/null)
+    rc=$?
+    rm -rf "$dir"
+    # 135: AMP was already installed with an instance
+    (( rc == 0 || rc == 135 )) || die "AMP's installer stopped (code $rc). Its log is in $LOGDIR."
+    command -v ampinstmgr >/dev/null || die "AMP didn't install. Its log is in $LOGDIR."
+    amp_url
+}
+
+mkdir -p "$STATE"
+case ${1:-} in
+    install)
+        read_login
+        wait_for_internet
+        install_playit
+        install_amp
+        touch "$STATE/installed"
+        stage "Installed."
+        ;;
+    playit-setup)
+        command -v playit >/dev/null || die "playit.gg isn't installed yet."
+        systemctl start playit.service
+        rm -f "$STATE/playit-claimed"
+        # gives up after 10 minutes if nobody signs in. An earlier, unfinished claim leaves
+        # nothing behind; one that finished but whose marker got lost makes `setup`
+        # refuse, so it's already linked then
+        out=$(mktemp)
+        timeout 600 playit --systemd setup 2>&1 | tee "$out" | while IFS= read -r line; do
+            echo "$line"
+            url=$(grep -Eo 'https://playit\.gg/claim/[A-Za-z0-9]+' <<<"$line")
+            [[ -n $url ]] && echo "@@ CLAIM $url"
+        done
+        rc=${PIPESTATUS[0]}
+        if (( rc == 0 )) || grep -q "already has a configured secret" "$out"; then
+            rm -f "$out"
+            touch "$STATE/playit-claimed"
+            stage "playit.gg is linked to your account."
+        else
+            rm -f "$out"
+            die "playit.gg sign-in didn't finish."
+        fi
+        ;;
+    *)
+        echo "usage: $0 install|playit-setup" >&2
+        exit 2
+        ;;
+esac

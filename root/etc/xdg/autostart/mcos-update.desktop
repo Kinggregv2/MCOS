@@ -2,6 +2,6 @@
 Type=Application
 Name=MC-OS Update
 Exec=/usr/bin/mcos-update
-Icon=mcos
+Icon=mcos-update
 NoDisplay=true
 X-KDE-autostart-phase=2

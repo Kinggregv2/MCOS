@@ -4,7 +4,8 @@
 # Art goes next to this file (all optional, see README.md):
 #   background.png  fills the whole screen (cropped to fit, like a wallpaper)
 #   logo.png        shown above the password box
-#   box.png         the password box, drawn behind the typed dots
+#   box.png         the password box, drawn behind the typed dots (now KDE
+#                   Breeze's text field with the MC OS logo at its left end)
 #                   (without it: field.png, a plain white field; dots: dot.png)
 
 TEXT_FONT = "Sans 13";
@@ -33,6 +34,8 @@ if (bg_image) {
 # --- password box -------------------------------------------------------------
 logo_image = Image("logo.png");
 box_image = Image("box.png");
+BOX_INSET = 12;
+if (box_image) BOX_INSET = 46;  # box.png has the MC OS logo at its left end
 if (!box_image) box_image = Image("field.png");
 dot_image = Image("dot.png");
 DOT_GAP = 18;
@@ -94,8 +97,9 @@ fun show_password(prompt, bullets) {
 
     place_centered(title_sprite, Image.Text("Enter your password", 1, 1, 1, 1, TEXT_FONT), box_y - 34);
 
-    # one dot per typed character, centred in the field (as many as fit)
-    max_dots = Math.Int((box_w - 24) / DOT_GAP);
+    # one dot per typed character, centred in the field (as many as fit; the
+    # left end of box.png holds the MC OS logo, so keep clear of both ends)
+    max_dots = Math.Int((box_w - 2 * BOX_INSET) / DOT_GAP);
     shown = bullets;
     if (shown > max_dots) shown = max_dots;
     first_x = center_x - (shown * DOT_GAP - (DOT_GAP - dot_image.GetWidth())) / 2;

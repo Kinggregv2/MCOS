@@ -4,6 +4,6 @@ Name=MC-OS Update
 GenericName=Update everything
 Comment=Update apps, drivers, the system and MC-OS itself
 Exec=/usr/bin/mcos-update --update
-Icon=mcos
+Icon=mcos-update
 Categories=System;Settings;PackageManager;
 Keywords=update;upgrade;drivers;kernel;

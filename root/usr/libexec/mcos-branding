@@ -12,6 +12,8 @@ import struct
 import subprocess
 
 ICONS = "/usr/share/icons/hicolor"
+# the logo with its text side by side, for banner-shaped places (installer header)
+WIDE_LOGO = "/usr/share/mcos/wide-logo.png"
 # shown wherever Fedora's own pictures (wallpapers, backgrounds) would be, until MC OS has its own
 PLACEHOLDER = "/usr/share/mcos/temporary-asset.png"
 # Fedora's wallpaper/background packages (f45-backgrounds-kde, desktop-backgrounds-compat, ...)
@@ -48,8 +50,14 @@ def svg_size(path):
     return (float(box.group(1)), float(box.group(2))) if box else (256.0, 256.0)
 
 
+def is_wide(w, h):
+    """Banner-shaped (at least twice as wide as high): gets the wide logo, if there is one."""
+    return h > 0 and w / h >= 2 and os.path.isfile(WIDE_LOGO)
+
+
 def replace(path, source=None):
-    """Fedora's picture at `path` becomes `source` (default: the MC OS logo) stretched to its size."""
+    """Fedora's picture at `path` becomes `source` (default: the MC OS logo) stretched to its size;
+    a banner-shaped picture becomes the wide logo instead, fitted inside without stretching."""
     real = os.path.realpath(path)
     if not os.path.isfile(real):
         return
@@ -57,20 +65,33 @@ def replace(path, source=None):
         size = png_size(real)
         if not size:
             return
-        src = source or logo_png(max(size))
-        try:  # exactly Fedora's size: the logo is stretched to fill it
+        wide = source is None and is_wide(*size)
+        src = WIDE_LOGO if wide else source or logo_png(max(size))
+        try:
             from PIL import Image
-            Image.open(src).convert("RGBA").resize(size, Image.LANCZOS).save(real)
+            picture = Image.open(src).convert("RGBA")
+            if wide:  # keep its shape, centred on a transparent picture of Fedora's size
+                scale = min(size[0] / picture.width, size[1] / picture.height)
+                fitted = picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))),
+                                        Image.LANCZOS)
+                picture = Image.new("RGBA", size, (0, 0, 0, 0))
+                picture.alpha_composite(fitted, ((size[0] - fitted.width) // 2, (size[1] - fitted.height) // 2))
+            else:  # exactly Fedora's size: the logo is stretched to fill it
+                picture = picture.resize(size, Image.LANCZOS)
+            picture.save(real)
         except ImportError:
             with open(src, "rb") as a, open(real, "wb") as b:
                 b.write(a.read())
     elif real.endswith(".svg"):
         w, h = svg_size(real) or (256.0, 256.0)
-        data = base64.b64encode(open(source or logo_png(int(max(w, h))), "rb").read()).decode()
-        with open(real, "w") as f:  # the logo stretched to fill it
+        wide = source is None and is_wide(w, h)
+        src = WIDE_LOGO if wide else source or logo_png(int(max(w, h)))
+        data = base64.b64encode(open(src, "rb").read()).decode()
+        fit = "xMidYMid meet" if wide else "none"
+        with open(real, "w") as f:  # the logo stretched to fill it (the wide one fitted inside)
             f.write(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
                     f'width="{w:g}" height="{h:g}" viewBox="0 0 {w:g} {h:g}">'
-                    f'<image x="0" y="0" width="{w:g}" height="{h:g}" preserveAspectRatio="none" '
+                    f'<image x="0" y="0" width="{w:g}" height="{h:g}" preserveAspectRatio="{fit}" '
                     f'xlink:href="data:image/png;base64,{data}"/></svg>\n')
 
 
@@ -143,24 +164,43 @@ GREEN_CSS = """
   background: linear-gradient(90deg, #33761f, #6dbe45) !important;
 }
 """
+# the installer's header with the wide logo (art/ART.md): a light bar, so the green logo shows
+WIDE_CSS = """
+#anaconda-header-bar {
+  background: #fcfcfc !important;
+  border-bottom: 3px solid #6dbe45;
+}
+#anaconda-header-bar, #anaconda-header-bar h1 {
+  color: #232629 !important;
+}
+#anaconda-header-bar .logo {
+  width: 7.5rem;
+  height: 2.5rem;
+  background-image: url("data:image/png;base64,%s") !important;
+  background-position: left center;
+}
+"""
 GREEN_MARK = "/* MC OS green */"
 
 
 def green_css():
     files = glob.glob("/usr/share/cockpit/branding/*/branding.css*") + \
         glob.glob("/usr/share/cockpit/anaconda-webui/*.css*")
+    css = GREEN_CSS
+    if os.path.isfile(WIDE_LOGO):
+        css += WIDE_CSS % base64.b64encode(open(WIDE_LOGO, "rb").read()).decode()
     for f in files:
         try:
             if f.endswith(".gz"):
                 text = gzip.open(f, "rt").read()
                 if GREEN_MARK not in text:
                     with gzip.open(f, "wt") as out:
-                        out.write(text + GREEN_CSS)
+                        out.write(text + css)
             elif f.endswith(".css"):
                 text = open(f).read()
                 if GREEN_MARK not in text:
                     with open(f, "a") as out:
-                        out.write(GREEN_CSS)
+                        out.write(css)
         except OSError:
             pass
 
@@ -187,10 +227,13 @@ def main():
             replace(f)
         except OSError:
             pass
-    if os.path.isfile(PLACEHOLDER):
+    # MC OS's default wallpaper once there is one, else the Temporary Asset picture
+    walls = sorted(glob.glob("/usr/share/wallpapers/MCOS/contents/images/*.png"))
+    picture = walls[-1] if walls else PLACEHOLDER
+    if os.path.isfile(picture):
         for f in background_files():
             try:
-                replace_picture(f, PLACEHOLDER)
+                replace_picture(f, picture)
             except (OSError, ImportError):
                 pass
     green_css()

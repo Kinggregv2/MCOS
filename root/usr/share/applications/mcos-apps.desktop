@@ -4,6 +4,6 @@ Name=MC-OS Apps
 GenericName=Install optional apps
 Comment=Install LibreOffice, Discord, Steam, Blender and more
 Exec=/usr/bin/mcos-apps
-Icon=mcos
+Icon=mcos-apps
 Categories=System;PackageManager;
 Keywords=install;apps;games;steam;discord;blender;office;

@@ -78,6 +78,13 @@ if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
 fi
 
 #======================================
+# MC-OS: the Minecraft updater, at every login (root/usr/libexec/mcos-minecraft-updater)
+#--------------------------------------
+if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
+	systemctl --global enable mcos-minecraft-updater.service
+fi
+
+#======================================
 # MC-OS: whole-drive encryption, on by default
 #--------------------------------------
 if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then

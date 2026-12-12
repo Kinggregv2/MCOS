@@ -71,6 +71,10 @@
 		<package name="mcos-core"/>  <!-- MC-OS's own programs (.github/build-mcos-core.sh), updated by MC-OS Update -->
 		<package name="fwupd"/>    <!-- firmware updates, done by MC-OS Update -->
 		<package name="tor"/>      <!-- "through Tor" internet for sandboxed apps -->
+		<!-- Minecraft updater: tests updated modpacks in a game nobody sees (virtual screen) -->
+		<package name="xorg-x11-server-Xvfb"/>
+		<package name="xorg-x11-xauth"/>  <!-- xvfb-run needs it -->
+		<package name="libnotify"/>       <!-- notify-send: tells the player what was updated -->
 		<package name="plasma-systemmonitor"/>  <!-- task manager: Ctrl+Shift+Esc, see root/etc/skel/.config/kglobalshortcutsrc -->
 
 		<!-- Minecraft, console style: the "MC OS" login session (root/usr/bin/mcos-minecraft-session) -->

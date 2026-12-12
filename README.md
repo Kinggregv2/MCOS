@@ -13,6 +13,10 @@ MC-OS changes:
 - `.github/workflows/build-iso.yml`: builds the installer ISO on GitHub
 - `root/usr/bin/mcos-update`: the MC-OS Update tray icon, which updates apps,
   drivers, the kernel and Flatpaks in one click
+- `root/usr/libexec/mcos-minecraft-updater`: the Minecraft updater, run at every login
+  by a user service. It's part of the MCOS launcher: it checks every instance's mods on
+  Modrinth (and whether they're all out for a newer Minecraft), tests the updates in a
+  hidden offline game through Prism Launcher, and keeps them only if the game doesn't crash
 - `version.json`: the Fedora version the newest MC-OS is based on. Raise it
   (for example to `46`) once MC-OS has been tested on the new Fedora; every
   MC-OS computer is then offered the upgrade through MC-OS Update.

@@ -82,6 +82,7 @@
 		<package name="java-25-openjdk"/>   <!-- Minecraft 26.x needs Java 25 (Prism downloads older ones itself) -->
 		<package name="gamescope"/>         <!-- fullscreen game compositor the session runs in -->
 		<!-- MCOSLAUNCHER: becomes the MC OS launcher package when .github/build-iso.sh finds its release -->
+		<!-- PLAYIT: becomes the playit.gg agent package when .github/build-iso.sh finds its release -->
 
 		<!-- Media: VLC replaces the players; no paint app -->
 		<ignore name="dragon"/>

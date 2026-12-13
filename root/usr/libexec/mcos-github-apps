@@ -315,7 +315,8 @@ def built_in():
         r = subprocess.run(["rpm", "-q", "--qf", query, name], capture_output=True, text=True)
         if r.returncode == 0:
             apps["builtin:" + name] = {"repo": entry["repo"], "rpm": name, "how": "rpm", "name": entry.get("name", name),
-                                       "builtin": True, "version": r.stdout, "pattern": entry.get("asset")}
+                                       "builtin": True, "version": r.stdout, "pattern": entry.get("asset"),
+                                       "tag_version": entry.get("tag_version", False)}
     return apps
 
 
@@ -327,7 +328,9 @@ def newer_built_in(app):
     for asset in release.get("assets", []):
         m = pattern.search(asset["name"])
         if m and asset.get("browser_download_url"):
-            return (release, asset) if m.group(1) != app["version"] else None
+            # "tag_version": the file name has no version (e.g. playit_x86_64.rpm), the tag does
+            new = release.get("tag_name", "").lstrip("v") if app.get("tag_version") else m.group(1)
+            return (release, asset) if new != app["version"] else None
     return None
 
 

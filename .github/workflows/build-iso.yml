@@ -51,6 +51,18 @@ jobs:
             echo "::warning::MC OS Launcher has no GitHub release with an .rpm yet: the Minecraft session opens Prism Launcher instead"
           fi
 
+      - name: Download playit.gg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # MC OS Server (root/usr/bin/mcos-server) runs it so friends can join
+          mkdir -p mcos-repo
+          if gh release download -R playit-cloud/playit-agent --pattern 'playit_x86_64.rpm' -D mcos-repo --clobber; then
+            ls -l mcos-repo/playit_*.rpm
+          else
+            echo "::warning::playit.gg has no x86_64 .rpm release: MC OS Server installs it when first asked"
+          fi
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL

@@ -29,13 +29,16 @@ build_plasma_setup
 # MC-OS's own programs and settings as one package (also published for MC-OS Update)
 .github/build-mcos-core.sh
 
-# (mcos-repo/ also holds Audio Nodes and MC-Browser, downloaded from their latest
+# (mcos-repo/ also holds Audio Nodes, MC-Browser, the MC OS launcher and the MCOS Store, downloaded from their latest
 # GitHub releases by the workflow; MC-OS Update keeps them up to date from there)
 if compgen -G 'mcos-repo/mcbrowser-*.rpm' >/dev/null; then
     sed -i 's|^\(\s*\)<!-- MCBROWSER:.*-->$|\1<package name="mcbrowser"/>  <!-- MC-Browser, the web browser -->|' teams/mcos.xml
 fi
 if compgen -G 'mcos-repo/mcos-launcher-*.rpm' >/dev/null; then
     sed -i 's|^\(\s*\)<!-- MCOSLAUNCHER:.*-->$|\1<package name="mcos-launcher"/>  <!-- the MC OS launcher -->|' teams/mcos.xml
+fi
+if compgen -G 'mcos-repo/mcos-store-*.rpm' >/dev/null; then
+    sed -i 's|^\(\s*\)<!-- MCOSSTORE:.*-->$|\1<package name="mcos-store"/>  <!-- the MCOS Store -->|' teams/mcos.xml
 fi
 createrepo_c mcos-repo
 # Prism Launcher's Copr key, which kiwi checks its packages against (teams/mcos.xml)

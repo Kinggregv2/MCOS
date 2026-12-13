@@ -2,6 +2,7 @@
   {"name": "MC-OS", "repo": "Kinggregv2/MCOS", "rpm": "mcos-core"},
   {"name": "MC-Browser", "repo": "Kinggregv2/MC-Browser", "rpm": "mcbrowser"},
   {"name": "MC OS Launcher", "repo": "Kinggregv2/MCOS-launcher", "rpm": "mcos-launcher"},
+  {"name": "MCOS Store", "repo": "Kinggregv2/MCOS-store", "rpm": "mcos-store"},
   {"name": "Audio Nodes", "repo": "Kinggregv2/AppToMic", "rpm": "audionodes"},
   {"name": "playit.gg", "repo": "playit-cloud/playit-agent", "rpm": "playit",
    "asset": "^playit_{ARCH}\\.rpm$", "tag_version": true},

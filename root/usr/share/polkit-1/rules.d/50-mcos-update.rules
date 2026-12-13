@@ -1,8 +1,9 @@
 // MC-OS: the computer's admin users (group wheel) can update and install the
-// optional MC-OS apps without typing
-// their password, when sitting at the computer.
+// optional MC-OS apps, and set up the Minecraft server (the console session has no
+// password prompt), without typing their password, when sitting at the computer.
 polkit.addRule(function(action, subject) {
-    if ((action.id == "org.mcos.update" || action.id == "org.mcos.apps") && subject.local && subject.active &&
+    if ((action.id == "org.mcos.update" || action.id == "org.mcos.apps" ||
+         action.id == "org.mcos.server") && subject.local && subject.active &&
         subject.isInGroup("wheel")) {
         return polkit.Result.YES;
     }

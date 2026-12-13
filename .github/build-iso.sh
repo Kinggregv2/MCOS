@@ -37,6 +37,9 @@ fi
 if compgen -G 'mcos-repo/mcos-launcher-*.rpm' >/dev/null; then
     sed -i 's|^\(\s*\)<!-- MCOSLAUNCHER:.*-->$|\1<package name="mcos-launcher"/>  <!-- the MC OS launcher -->|' teams/mcos.xml
 fi
+if compgen -G 'mcos-repo/playit_*.rpm' >/dev/null; then
+    sed -i 's|^\(\s*\)<!-- PLAYIT:.*-->$|\1<package name="playit"/>  <!-- playit.gg agent, for MC OS Server -->|' teams/mcos.xml
+fi
 if compgen -G 'mcos-repo/mcos-store-*.rpm' >/dev/null; then
     sed -i 's|^\(\s*\)<!-- MCOSSTORE:.*-->$|\1<package name="mcos-store"/>  <!-- the MCOS Store -->|' teams/mcos.xml
 fi

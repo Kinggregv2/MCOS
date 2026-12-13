@@ -48,7 +48,7 @@ Requires:       python3-pillow
 AutoReqProv:    no
 
 %description
-MC-OS Update, Sandbox, Apps, Change Password, the sound settings watcher, the Minecraft
+MC-OS Update, Sandbox, Apps, Change Password, MC OS Server, the sound settings watcher, the Minecraft
 updater, the NVIDIA setup, the sandbox VM launcher and MC-OS's default settings. Updated by MC-OS Update.
 
 %global __os_install_post %{nil}

@@ -17,6 +17,12 @@ MC-OS changes:
   by a user service. It's part of the MCOS launcher: it checks every instance's mods on
   Modrinth (and whether they're all out for a newer Minecraft), tests the updates in a
   hidden offline game through Prism Launcher, and keeps them only if the game doesn't crash
+- `root/usr/libexec/mcos-minecraft-run`: the "MC OS (Minecraft)" session's start menu
+  (Play, Run Minecraft server, Desktop, Shut down). Run Minecraft server opens MC OS Server
+- `root/usr/bin/mcos-server`: MC OS Server, also in the app menu. Downloads a Vanilla or
+  Fabric server from Mojang/Fabric, runs it as a user service (`mcos-minecraft-server`),
+  shows its console (commands over RCON) and settings, and runs playit.gg (preinstalled
+  from its GitHub release) so friends can join; the player signs in to playit.gg themselves
 - `version.json`: the Fedora version the newest MC-OS is based on. Raise it
   (for example to `46`) once MC-OS has been tested on the new Fedora; every
   MC-OS computer is then offered the upgrade through MC-OS Update.

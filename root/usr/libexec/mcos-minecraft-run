@@ -3,12 +3,15 @@
 # MC-OS: what the "MC OS (Minecraft)" session runs inside gamescope (mcos-minecraft-session).
 #
 #  1. sets Prism Launcher's shared-keybind hooks (/usr/libexec/mcos-minecraft-setup)
-#  2. opens the MC OS launcher (mcos-launcher): the player's mods, packs and updates live
-#     there; on Play it puts them into a Prism Launcher instance and has Prism start the
-#     game (Prism is unmodified, so its Microsoft sign-in works). Prism itself stays
+#  2. shows the start menu: Play, Run Minecraft server, Desktop, Shut down
+#  3. Play opens the MC OS launcher (mcos-launcher): the player's mods, packs and updates
+#     live there; on Play it puts them into a Prism Launcher instance and has Prism start
+#     the game (Prism is unmodified, so its Microsoft sign-in works). Prism itself stays
 #     out of sight: no menu entry (root/usr/local/share/applications/) and no console.
-#  3. when the game and launchers have closed: Play again, Desktop (back to the login
-#     screen, to pick the Plasma session) or Shut down.
+#     When the game and launchers have closed, the menu comes back (Play again, …).
+#  4. Run Minecraft server opens MC OS Server (/usr/bin/mcos-server) fullscreen: it runs a
+#     Minecraft server on this computer, and playit.gg so friends can join. The menu comes
+#     back when it's closed; the server itself keeps running.
 
 import os
 import shutil
@@ -18,10 +21,12 @@ import time
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QApplication, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
+                             QWidget)
 
 SETUP = "/usr/libexec/mcos-minecraft-setup"
 LAUNCHER = shutil.which("mcos-launcher")
+SERVER_APP = shutil.which("mcos-server") or "/usr/bin/mcos-server"
 
 
 def prism_running():
@@ -37,6 +42,11 @@ class Prepare(QThread):
         subprocess.run([SETUP])
 
 
+class ServerApp(QThread):
+    def run(self):
+        subprocess.run([SERVER_APP, "--fullscreen"])
+
+
 class Play(QThread):
     def run(self):
         if LAUNCHER:
@@ -44,6 +54,17 @@ class Play(QThread):
             # the MC OS launcher may close once Prism has the game: wait for Prism too
             while prism_running():
                 time.sleep(2)
+
+
+def big_label():
+    label = QLabel("")
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    label.setFont(QFont(label.font().family(), 22))
+    label.setWordWrap(True)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    # wrapped text keeps its full height instead of being squeezed
+    label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+    return label
 
 
 class Screen(QWidget):
@@ -57,13 +78,11 @@ class Screen(QWidget):
         """)
         lay = QVBoxLayout(self)
         lay.addStretch()
-        self.label = QLabel("")
-        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.label.setFont(QFont(self.font().family(), 22))
-        self.label.setWordWrap(True)
+        self.label = big_label()
         lay.addWidget(self.label)
         self.buttons = []
-        for text, slot in (("Play again", self.play),
+        for text, slot in (("Play", self.play),
+                           ("Run Minecraft server", self.server),
                            ("Desktop", self.desktop),
                            ("Shut down", self.shutdown)):
             b = QPushButton(text)
@@ -73,7 +92,7 @@ class Screen(QWidget):
             self.buttons.append(b)
         lay.addStretch()
         self.showFullScreen()
-        self.prepare()
+        self.prepare(then=self.menu)
 
     def keyPressEvent(self, e):
         k = e.key()
@@ -88,20 +107,24 @@ class Screen(QWidget):
         else:
             super().keyPressEvent(e)
 
-    def prepare(self):
+    def prepare(self, then):
         for b in self.buttons:
             b.hide()
         self.label.setText("Starting…")
         self.job = Prepare()
         self.job.line.connect(self.label.setText)
-        self.job.finished.connect(self.start)
+        self.job.finished.connect(then)
         self.job.start()
 
     def start(self):
         self.hide()
         self.job = Play()
-        self.job.finished.connect(self.menu)
+        self.job.finished.connect(self.after_game)
         self.job.start()
+
+    def after_game(self):
+        self.buttons[0].setText("Play again")
+        self.menu()
 
     def menu(self):
         self.label.setText("" if LAUNCHER else "The MC OS launcher is not installed yet.")
@@ -112,7 +135,13 @@ class Screen(QWidget):
         self.buttons[0].setFocus()
 
     def play(self):
-        self.prepare()
+        self.prepare(then=self.start)
+
+    def server(self):
+        self.hide()
+        self.job = ServerApp()
+        self.job.finished.connect(self.menu)
+        self.job.start()
 
     def desktop(self):
         QApplication.quit()  # the session ends: back to the login screen

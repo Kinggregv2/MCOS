@@ -51,16 +51,16 @@ jobs:
             echo "::warning::MC OS Launcher has no GitHub release with an .rpm yet: the Minecraft session opens Prism Launcher instead"
           fi
 
-      - name: Download playit.gg
+      - name: Download MC OS Server
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # MC OS Server (root/usr/bin/mcos-server) runs it so friends can join
+          # the "Run Minecraft server" app (MCOperatingSystem/MCOS-server); it gets playit.gg itself
           mkdir -p mcos-repo
-          if gh release download -R playit-cloud/playit-agent --pattern 'playit_x86_64.rpm' -D mcos-repo --clobber; then
-            ls -l mcos-repo/playit_*.rpm
+          if gh release download -R MCOperatingSystem/MCOS-server --pattern 'mcos-server-*.rpm' -D mcos-repo --clobber; then
+            ls -l mcos-repo/mcos-server-*.rpm
           else
-            echo "::warning::playit.gg has no x86_64 .rpm release: MC OS Server installs it when first asked"
+            echo "::warning::MC OS Server has no GitHub release with an .rpm yet: this ISO has no server app"
           fi
 
       - name: Download MCOS Store

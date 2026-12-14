@@ -9,9 +9,9 @@
 #     the game (Prism is unmodified, so its Microsoft sign-in works). Prism itself stays
 #     out of sight: no menu entry (root/usr/local/share/applications/) and no console.
 #     When the game and launchers have closed, the menu comes back (Play again, …).
-#  4. Run Minecraft server opens MC OS Server (/usr/bin/mcos-server) fullscreen: it runs a
-#     Minecraft server on this computer, and playit.gg so friends can join. The menu comes
-#     back when it's closed; the server itself keeps running.
+#  4. Run Minecraft server opens MC OS Server (/usr/bin/mcos-server, from the mcos-server
+#     package: MCOperatingSystem/MCOS-server) fullscreen. The menu comes back when it's
+#     closed; its servers keep running.
 
 import os
 import shutil

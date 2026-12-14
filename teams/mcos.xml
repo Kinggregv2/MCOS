@@ -82,7 +82,7 @@
 		<package name="java-25-openjdk"/>   <!-- Minecraft 26.x needs Java 25 (Prism downloads older ones itself) -->
 		<package name="gamescope"/>         <!-- fullscreen game compositor the session runs in -->
 		<!-- MCOSLAUNCHER: becomes the MC OS launcher package when .github/build-iso.sh finds its release -->
-		<!-- PLAYIT: becomes the playit.gg agent package when .github/build-iso.sh finds its release -->
+		<!-- MCOSSERVER: becomes the MC OS Server package when .github/build-iso.sh finds its release -->
 		<!-- MCOSSTORE: becomes the MCOS Store package when .github/build-iso.sh finds its release -->
 		<!-- MCSHARE: becomes the MC Share package when .github/build-iso.sh finds its release -->
 		<package name="python3-keyring"/>  <!-- MCOS Store keeps its GitHub sign-in in KDE Wallet -->

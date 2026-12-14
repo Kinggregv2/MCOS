@@ -74,6 +74,17 @@ jobs:
             echo "::warning::MCOS Store has no GitHub release with an .rpm yet: this ISO has no store"
           fi
 
+      - name: Download MC Share
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p mcos-repo
+          if gh release download -R MCOperatingSystem/MCshare --pattern 'mc-share-*.rpm' -D mcos-repo --clobber; then
+            ls -l mcos-repo/mc-share-*.rpm
+          else
+            echo "::warning::MC Share has no GitHub release with an .rpm yet: this ISO has no MC Share"
+          fi
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL

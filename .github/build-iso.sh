@@ -43,6 +43,9 @@ fi
 if compgen -G 'mcos-repo/mcos-store-*.rpm' >/dev/null; then
     sed -i 's|^\(\s*\)<!-- MCOSSTORE:.*-->$|\1<package name="mcos-store"/>  <!-- the MCOS Store -->|' teams/mcos.xml
 fi
+if compgen -G 'mcos-repo/mc-share-*.rpm' >/dev/null; then
+    sed -i 's|^\(\s*\)<!-- MCSHARE:.*-->$|\1<package name="mc-share"/>  <!-- MC Share: torrents + Backup buddies -->|' teams/mcos.xml
+fi
 createrepo_c mcos-repo
 # Prism Launcher's Copr key, which kiwi checks its packages against (teams/mcos.xml)
 curl -fsSL -o /tmp/prismlauncher-copr.gpg \

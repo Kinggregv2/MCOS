@@ -39,3 +39,6 @@ text/html=mcbrowser.desktop;
 application/xhtml+xml=mcbrowser.desktop;
 x-scheme-handler/http=mcbrowser.desktop;
 x-scheme-handler/https=mcbrowser.desktop;
+# MC Share: clicking a torrent or magnet link shows just a Download button
+x-scheme-handler/magnet=mc-share.desktop;
+application/x-bittorrent=mc-share.desktop;

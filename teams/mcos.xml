@@ -84,6 +84,7 @@
 		<!-- MCOSLAUNCHER: becomes the MC OS launcher package when .github/build-iso.sh finds its release -->
 		<!-- PLAYIT: becomes the playit.gg agent package when .github/build-iso.sh finds its release -->
 		<!-- MCOSSTORE: becomes the MCOS Store package when .github/build-iso.sh finds its release -->
+		<!-- MCSHARE: becomes the MC Share package when .github/build-iso.sh finds its release -->
 		<package name="python3-keyring"/>  <!-- MCOS Store keeps its GitHub sign-in in KDE Wallet -->
 
 		<!-- Media: VLC replaces the players; no paint app -->

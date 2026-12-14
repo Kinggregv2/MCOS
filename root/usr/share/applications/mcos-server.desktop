@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=MC OS Server
-GenericName=Minecraft server
-Comment=Run a Minecraft server on this computer and let friends join with playit.gg
-Exec=/usr/bin/mcos-server
-Icon=network-server
-Categories=Game;Network;
-Keywords=minecraft;server;playit;multiplayer;friends;

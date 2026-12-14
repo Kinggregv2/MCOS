@@ -45,7 +45,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p mcos-repo
-          if gh release download -R Kinggregv2/MCOS-launcher --pattern '*.rpm' -D mcos-repo --clobber; then
+          if gh release download -R MCOperatingSystem/MC-launcher --pattern '*.rpm' -D mcos-repo --clobber; then
             ls -l mcos-repo/*.rpm
           else
             echo "::warning::MC OS Launcher has no GitHub release with an .rpm yet: the Minecraft session opens Prism Launcher instead"

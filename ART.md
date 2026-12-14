@@ -39,4 +39,4 @@ logos are the MC OS logo.
 - Credits and licenses of the KDE artwork used above: `root/usr/share/licenses/mcos-art/`
 
 - MC OS logo: start/unlock screen, menus, MC-OS's own apps, installer, About this System, media writer
-- MC OS launcher logo, and its version for dark panels (white "Launcher" text, in Kinggregv2/mcos-launcher)
+- MC OS launcher logo, and its version for dark panels (white "Launcher" text, in MCOperatingSystem/MC-launcher)

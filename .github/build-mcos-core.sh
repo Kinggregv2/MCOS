@@ -49,7 +49,7 @@ AutoReqProv:    no
 
 %description
 MC-OS Update, Sandbox, Apps, Change Password, MC OS Server, the sound settings watcher, the Minecraft
-updater, the NVIDIA setup, the sandbox VM launcher and MC-OS's default settings. Updated by MC-OS Update.
+updater, the NVIDIA setup, the sandbox VM launcher, faster-download network settings and MC-OS's default settings. Updated by MC-OS Update.
 
 %global __os_install_post %{nil}
 %global debug_package %{nil}
@@ -63,6 +63,10 @@ update-mime-database /usr/share/mime >/dev/null 2>&1 || :
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || :
 systemctl daemon-reload >/dev/null 2>&1 || :
 systemctl --global enable mcos-minecraft-updater.service >/dev/null 2>&1 || :
+# faster downloads (usr/lib/sysctl.d/60-mcos-network.conf, NetworkManager Wi-Fi setting): now, not at next start
+modprobe tcp_bbr >/dev/null 2>&1 || :
+sysctl --system >/dev/null 2>&1 || :
+nmcli general reload conf >/dev/null 2>&1 || :
 
 # a Fedora update would bring Fedora's logos or name back: put MC OS's back
 %triggerin -- fedora-logos, fedora-release-common, fedora-release-kde, fedora-release-identity-kde

@@ -23,6 +23,11 @@ MC-OS changes:
   [MCOperatingSystem/MCOS-server](https://github.com/MCOperatingSystem/MCOS-server). The ISO
   preinstalls the .rpm of its newest release and MC-OS Update keeps it up to date. It gets
   playit.gg by itself (no longer preinstalled)
+- Faster downloads for every app (`root/usr/lib/sysctl.d/60-mcos-network.conf`): bigger TCP
+  windows (Fedora's cap one download at ~600 Mbit/s to a server 40 ms away), BBR, no slow
+  restart after pauses, MTU probing. Also 10 parallel dnf downloads
+  (`root/usr/share/dnf5/libdnf.conf.d/`) and Wi-Fi power saving off
+  (`root/usr/lib/NetworkManager/conf.d/`). In mcos-core, so MC-OS Update brings it to every MC-OS
 - `version.json`: the Fedora version the newest MC-OS is based on. Raise it
   (for example to `46`) once MC-OS has been tested on the new Fedora; every
   MC-OS computer is then offered the upgrade through MC-OS Update.

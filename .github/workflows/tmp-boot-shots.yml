@@ -1,0 +1,18 @@
+name: tmp boot shots
+on:
+  push:
+    branches: [claude/project-thread-8011gk]
+    paths: [.github/workflows/tmp-boot-shots.yml]
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: boot-test
+          run-id: 49696919467
+          github-token: ${{ github.token }}
+          path: bt
+      - run: |
+          cd bt; ls -l
+          for f in *.png; do convert "$f" -resize 800x -quality 70 "${f%.png}.jpg"; echo "=== $f"; base64 -w0 "${f%.png}.jpg"; echo; echo "=== end"; done

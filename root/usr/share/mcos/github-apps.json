@@ -5,7 +5,7 @@
   {"name": "MCOS Store", "repo": "Kinggregv2/MCOS-store", "rpm": "mcos-store"},
   {"name": "MC Share", "repo": "MCOperatingSystem/MCshare", "rpm": "mc-share"},
   {"name": "MC OS Server", "repo": "MCOperatingSystem/MCOS-server", "rpm": "mcos-server"},
-  {"name": "Audio Nodes", "repo": "Kinggregv2/AppToMic", "rpm": "audionodes"},
+  {"name": "Audio Nodes", "repo": "MCOperatingSystem/Audio-nodes", "rpm": "audionodes"},
   {"name": "ArtCraft", "repo": "storytold/craft-launcher", "rpm": "artcraft-launcher",
    "asset": "^artcraft-launcher-v?([0-9][^-]*)-linux-(?:{ARCH}|amd64)\\.rpm$"}
 ]

@@ -26,7 +26,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p mcos-repo
-          gh release download -R Kinggregv2/AppToMic --pattern '*audionodes-*.x86_64.rpm' -D mcos-repo --clobber
+          gh release download -R MCOperatingSystem/Audio-nodes --pattern 'audionodes-*.x86_64.rpm' -D mcos-repo --clobber
           ls -l mcos-repo/*.rpm
 
       - name: Download MC-Browser
@@ -107,6 +107,21 @@ jobs:
           name: mc-os-iso
           path: out-build/*.iso
           compression-level: 0
+          retention-days: 30
+
+      # Boot the ISO in QEMU with UEFI (like a Server Link VM) and keep screenshots of it
+      - name: Boot test (QEMU, UEFI)
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf imagemagick socat >/dev/null
+          .github/boot-test.sh out-build/*.iso boot-test
+      - name: Upload boot test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-test
+          path: boot-test/
+          if-no-files-found: ignore
           retention-days: 30
 
       # Only after the whole ISO built with it: MC-OS Update installs the newest of these

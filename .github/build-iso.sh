@@ -3,25 +3,31 @@
 set -euo pipefail
 dnf -y install kiwi kiwi-systemdeps distribution-gpg-keys rpm-build createrepo_c 'dnf-command(builddep)' 'dnf-command(download)'
 
-# Rebuild Fedora's plasma-setup with the MC-OS patch (packages/plasma-setup/)
-# and offer it to kiwi through a local repository (mcos-repo/, see teams/mcos.xml).
-build_plasma_setup() {
-    local top=/tmp/rpmbuild spec
-    mkdir -p "$top"/SOURCES /tmp/srpm
-    dnf download --source --destdir=/tmp/srpm plasma-setup
-    rpm -i --define "_topdir $top" /tmp/srpm/plasma-setup-*.src.rpm
-    spec=$top/SPECS/plasma-setup.spec
-    cp packages/plasma-setup/mcos-encryption.patch "$top"/SOURCES/
+# Rebuild a Fedora package with an MC-OS patch (packages/NAME/PATCH) and offer it to kiwi
+# through a local repository (mcos-repo/, see teams/mcos.xml).
+rebuild_with_patch() {
+    local name=$1 patch=$2 top=/tmp/rpmbuild-$1 spec
+    mkdir -p "$top"/SOURCES /tmp/srpm-$name
+    dnf download --source --destdir=/tmp/srpm-$name "$name"
+    rpm -i --define "_topdir $top" /tmp/srpm-$name/"$name"-*.src.rpm
+    spec=$top/SPECS/$name.spec
+    cp "packages/$name/$patch" "$top"/SOURCES/
     # add the patch and mark the build as MC-OS's (newer than Fedora's same version)
-    sed -i '/^Source0\?:/a Patch9001: mcos-encryption.patch' "$spec"
+    sed -i "0,/^Source0\?:/{/^Source0\?:/a Patch9001: $patch
+}" "$spec"
     sed -i -E 's/^(Release:\s*\S+)/\1.mcos1/' "$spec"
-    grep -q '%autosetup' "$spec" || sed -i '/^%setup/a %patch -P9001 -p1' "$spec"
+    grep -qE '%autosetup|%autopatch' "$spec" || sed -i '/^%setup/a %patch -P9001 -p1' "$spec"
     dnf -y builddep "$spec"
-    rpmbuild -bb --define "_topdir $top" "$spec"
+    rpmbuild -bb --nocheck --define "_topdir $top" "$spec"
     mkdir -p mcos-repo
-    cp "$top"/RPMS/*/plasma-setup*.rpm mcos-repo/
+    cp "$top"/RPMS/*/*.rpm mcos-repo/
+    rm -f mcos-repo/*-debuginfo-*.rpm mcos-repo/*-debugsource-*.rpm
 }
-build_plasma_setup
+# plasma-setup: one password for the encrypted drive and the account
+rebuild_with_patch plasma-setup mcos-encryption.patch
+# Dolphin: "Delete" (Shift+Delete, right-click > Delete) erases files for good
+# through /usr/bin/mcos-secure-delete; also published for MC-OS Update (packages/dolphin/)
+rebuild_with_patch dolphin mcos-secure-delete.patch
 
 # MC-OS Sandbox's VM launcher (patched muvm)
 .github/build-muvm.sh

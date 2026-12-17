@@ -26,7 +26,9 @@ needs_restart() {
 
 update_all() {
     stage "Updating apps, drivers and the system…"
-    dnf -y upgrade --refresh || return 1
+    # Dolphin comes from MC-OS's core release instead (patched: Delete erases for good,
+    # packages/dolphin/); --skip-broken: an add-on needing a newer Dolphin waits for it
+    dnf -y upgrade --refresh --skip-broken --exclude=dolphin --exclude=dolphin-libs || return 1
 
     if command -v akmods >/dev/null; then
         # Build driver modules (NVIDIA) for a new kernel now, not at next boot.

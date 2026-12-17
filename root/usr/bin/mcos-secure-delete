@@ -1,0 +1,449 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS secure delete: erases files so they can't be recovered.
+#
+# Dolphin runs this for "Delete" (Shift+Delete, or Delete in the right-click menu);
+# "Move to Trash" and "Empty Trash" stay as they always were. See packages/dolphin/.
+#
+#   mcos-secure-delete [--yes] [--no-gui] [--] PATH...
+#
+# For each file: its contents are overwritten with random data where the drive keeps
+# the file in place (ext4, XFS, FAT, exFAT, NTFS, btrfs files marked No_COW), then it
+# is emptied, renamed to a random name (so the name is gone too), and deleted. Its
+# thumbnails go with it. Last, drives that support TRIM (SSDs, most USB sticks) are
+# told the freed space is unused, which makes them erase it: on an SSD that is what
+# really removes the data (an overwrite lands on other flash cells), and on btrfs,
+# MC-OS's normal file system, the overwrite would only ever land in new space.
+# Symbolic links are deleted, never followed. A file with other hard links keeps
+# its contents for those other names, so only this name is deleted.
+
+import ctypes
+import ctypes.util
+import errno
+import fcntl
+import hashlib
+import os
+import secrets
+import stat
+import struct
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from urllib.parse import quote
+
+TRIM_HELPER = "/usr/libexec/mcos-trim"
+CHUNK = 1 << 20
+
+BTRFS_MAGIC = 0x9123683E
+# file systems that never write a file's new data over its old data
+NOT_IN_PLACE = {
+    0x2FC12FC1,  # ZFS
+    0xF2F52010,  # F2FS (log-structured)
+    0x6E736673,  # NILFS
+    0xCA451A4E,  # bcachefs
+}
+FS_IOC_GETFLAGS = 0x80086601
+FS_NOCOW_FL = 0x00800000
+
+
+# --- what the drive does with an overwrite --------------------------------------
+
+class _StatFS(ctypes.Structure):
+    _fields_ = [("f_type", ctypes.c_long), ("rest", ctypes.c_byte * 112)]
+
+
+_libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+
+
+def fs_type(fd):
+    buf = _StatFS()
+    if _libc.fstatfs(fd, ctypes.byref(buf)) != 0:
+        return None
+    return buf.f_type & 0xFFFFFFFF
+
+
+def overwrites_in_place(fd):
+    """True when writing over the file replaces its old data on the drive."""
+    kind = fs_type(fd)
+    if kind in NOT_IN_PLACE:
+        return False
+    if kind == BTRFS_MAGIC:
+        try:
+            flags = struct.unpack("l", fcntl.ioctl(fd, FS_IOC_GETFLAGS, struct.pack("l", 0)))[0]
+        except OSError:
+            return False
+        return bool(flags & FS_NOCOW_FL)
+    return True
+
+
+def data_ranges(fd, size):
+    """(start, end) of the parts of the file that hold data (skips holes in sparse files)."""
+    pos = 0
+    while pos < size:
+        try:
+            start = os.lseek(fd, pos, os.SEEK_DATA)
+        except OSError as e:
+            if e.errno == errno.ENXIO:  # only a hole is left
+                return
+            yield pos, size  # no SEEK_DATA here: everything
+            return
+        end = os.lseek(fd, start, os.SEEK_HOLE)
+        yield start, min(end, size)
+        pos = end
+
+
+# --- erasing ------------------------------------------------------------------
+
+class Eraser:
+    def __init__(self, progress=None):
+        self.progress = progress or (lambda done, total, name: None)
+        self.total = 0
+        self.done = 0
+        self.failed = []       # (path, reason)
+        self.mounts = set()    # where freed space should be trimmed
+        self.cancelled = False
+
+    # sizes first, for the progress bar
+    def measure(self, paths):
+        for p in paths:
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                for root, _dirs, files in os.walk(p):
+                    for f in files:
+                        try:
+                            self.total += os.lstat(os.path.join(root, f)).st_size
+                        except OSError:
+                            pass
+            elif stat.S_ISREG(st.st_mode):
+                self.total += st.st_size
+
+    def erase(self, paths):
+        self.measure(paths)
+        for p in paths:
+            if self.cancelled:
+                break
+            self.erase_path(os.path.abspath(p))
+        os.sync()
+
+    def erase_path(self, path):
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            self.failed.append((path, reason(e)))
+            return
+        if stat.S_ISDIR(st.st_mode):
+            self.erase_dir(path)
+        elif stat.S_ISREG(st.st_mode):
+            self.erase_file(path, st)
+        else:  # symbolic link, socket, ...: nothing of its own to overwrite
+            self.remove(path, os.unlink)
+
+    def erase_dir(self, path):
+        try:
+            entries = list(os.scandir(path))
+        except OSError as e:
+            self.failed.append((path, reason(e)))
+            return
+        for entry in entries:
+            if self.cancelled:
+                return
+            self.erase_path(entry.path)
+        self.remove(path, os.rmdir)
+
+    def erase_file(self, path, st):
+        self.remember_mount(path)
+        name = os.path.basename(path)
+        if st.st_nlink == 1:
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            except PermissionError:
+                fd = None
+                if st.st_uid == os.getuid():  # a read-only file of the user's own
+                    try:
+                        os.chmod(path, stat.S_IMODE(st.st_mode) | stat.S_IWUSR)
+                        fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                    except OSError:
+                        fd = None
+                if fd is None:
+                    self.failed.append((path, "you aren't allowed to change it"))
+                    return
+            except OSError as e:
+                self.failed.append((path, reason(e)))
+                return
+            try:
+                if overwrites_in_place(fd):
+                    self.overwrite(fd, st.st_size, name)
+                else:
+                    self.step(st.st_size, name)
+                os.ftruncate(fd, 0)
+                os.fsync(fd)
+            except OSError:
+                pass  # (e.g. the drive is full) the file is still deleted below
+            finally:
+                os.close(fd)
+        else:
+            self.step(st.st_size, name)
+        forget_thumbnails(path)
+        self.remove(path, os.unlink)
+
+    def overwrite(self, fd, size, name):
+        block = os.fstatvfs(fd).f_bsize or 4096
+        for start, end in list(data_ranges(fd, size)):
+            # to the end of the last block, so its unused tail is covered too
+            if end == size:
+                end = -(-size // block) * block
+            os.lseek(fd, start, os.SEEK_SET)
+            pos = start
+            while pos < end:
+                if self.cancelled:
+                    return
+                n = os.write(fd, secrets.token_bytes(min(CHUNK, end - pos)))
+                self.step(max(0, min(pos + n, size) - pos), name)  # (the tail past the size isn't counted)
+                pos += n
+        os.fsync(fd)
+
+    def step(self, nbytes, name):
+        self.done += nbytes
+        self.progress(self.done, self.total, name)
+
+    def remove(self, path, how):
+        """Gives the entry a random name first, so the old name isn't left in the folder."""
+        parent = os.path.dirname(path)
+        target = path
+        try:
+            # same length as the old name, so the folder entry holding it gets overwritten
+            length = max(1, len(os.path.basename(path).encode()))
+            hidden = os.path.join(parent, "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz0123456789")
+                                                  for _ in range(min(length, 255))))
+            os.rename(path, hidden)
+            target = hidden
+        except OSError:
+            pass
+        try:
+            how(target)
+        except OSError as e:
+            if target != path:
+                try:
+                    os.rename(target, path)
+                except OSError:
+                    pass
+            self.failed.append((path, reason(e)))
+            return
+        try:
+            dfd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+            os.fsync(dfd)
+            os.close(dfd)
+        except OSError:
+            pass
+
+    def remember_mount(self, path):
+        p = Path(path).parent
+        while not os.path.ismount(p) and p != p.parent:
+            p = p.parent
+        self.mounts.add(str(p))
+
+
+def reason(e):
+    if isinstance(e, PermissionError):
+        return "you aren't allowed to delete it"
+    if e.errno == errno.EROFS:
+        return "the drive it's on is read-only"
+    if e.errno == errno.ENOTEMPTY:
+        return "something new was put in the folder"
+    if e.errno == errno.EBUSY:
+        return "it's in use"
+    return e.strerror or str(e)
+
+
+def forget_thumbnails(path):
+    """The thumbnail of a picture or video would otherwise still show what it was."""
+    uri = "file://" + quote(path, safe="/!$&'()*+,;=:@-._~")
+    digest = hashlib.md5(uri.encode()).hexdigest() + ".png"
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "thumbnails"
+    for size in ("normal", "large", "x-large", "xx-large", "fail/kf6", "fail/kf5"):
+        thumb = base / size / digest
+        if thumb.exists():
+            try:
+                with open(thumb, "r+b") as f:
+                    f.write(b"\0" * thumb.stat().st_size)
+                thumb.unlink()
+            except OSError:
+                pass
+
+
+def trim(mounts):
+    """SSDs and USB sticks erase the freed space once told about it (needs no password)."""
+    want = []
+    for m in sorted(mounts):
+        try:
+            dev = os.stat(m).st_dev
+            maj, mnr = os.major(dev), os.minor(dev)
+            sysfs = Path(f"/sys/dev/block/{maj}:{mnr}")
+            if not sysfs.exists():  # btrfs: an anonymous device; ask the helper anyway
+                want.append(m)
+                continue
+            q = sysfs / "queue" / "discard_max_bytes"
+            if not q.exists():
+                q = sysfs / ".." / "queue" / "discard_max_bytes"
+            if q.exists() and int(q.read_text().strip() or 0) > 0:
+                want.append(m)
+        except (OSError, ValueError):
+            continue
+    if want and os.access(TRIM_HELPER, os.X_OK):
+        subprocess.Popen(["pkexec", TRIM_HELPER, *want], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def confirm_wanted():
+    """Follows KDE's "Ask for confirmation when deleting" setting (Dolphin: Settings > General)."""
+    cfg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "kiorc"
+    try:
+        group = None
+        for line in cfg.read_text().splitlines():
+            line = line.strip()
+            if line.startswith("["):
+                group = line
+            elif group == "[Confirmations]" and line.replace(" ", "").lower() == "confirmdelete=false":
+                return False
+    except OSError:
+        pass
+    return True
+
+
+# --- window -------------------------------------------------------------------
+
+def run_gui(paths, ask):
+    from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
+    from PyQt6.QtGui import QIcon
+    from PyQt6.QtWidgets import (
+        QApplication, QDialog, QDialogButtonBox, QLabel, QMessageBox, QProgressBar,
+        QVBoxLayout,
+    )
+
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("mcos-secure-delete")
+    app.setApplicationDisplayName("Delete for good")
+    app.setWindowIcon(QIcon.fromTheme("edit-delete-shred", QIcon.fromTheme("edit-delete")))
+
+    if ask:
+        names = [os.path.basename(p.rstrip("/")) or p for p in paths]
+        what = f"“{names[0]}”" if len(names) == 1 else f"these {len(names)} items"
+        shown = "\n".join(f"• {n}" for n in names[:6]) + ("\n…" if len(names) > 6 else "")
+        box = QMessageBox(QMessageBox.Icon.Warning, "Delete for good",
+                          f"Delete {what} for good?")
+        box.setInformativeText(
+            (shown + "\n\n" if len(names) > 1 else "") +
+            "They're erased so they can't be recovered, not even with recovery tools. "
+            "To keep a way back, use Move to Trash instead.")
+        erase = box.addButton("Delete for good", QMessageBox.ButtonRole.DestructiveRole)
+        erase.setIcon(QIcon.fromTheme("edit-delete-shred", QIcon.fromTheme("edit-delete")))
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if box.clickedButton() is not erase:
+            return 1
+
+    class Bridge(QObject):
+        moved = pyqtSignal(int, int, str)
+        finished = pyqtSignal()
+
+    bridge = Bridge()
+    eraser = Eraser(lambda d, t, n: bridge.moved.emit(min(d, t) >> 10, t >> 10, n))
+
+    class Progress(QDialog):
+        def reject(self):  # Esc or closing the window stops, after the file being erased
+            stop()
+
+    dialog = Progress()
+    dialog.setWindowTitle("Deleting for good")
+    dialog.setMinimumWidth(420)
+    layout = QVBoxLayout(dialog)
+    label = QLabel("Erasing…")
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    bar = QProgressBar()
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+    layout.addWidget(label)
+    layout.addWidget(bar)
+    layout.addWidget(buttons)
+
+    def stop():
+        eraser.cancelled = True
+        label.setText("Stopping… (what's already erased stays erased)")
+        buttons.setEnabled(False)
+
+    buttons.rejected.connect(stop)
+
+    def moved(done, total, name):
+        bar.setMaximum(max(total, 1))
+        bar.setValue(done)
+        label.setText(f"Erasing {name}")
+
+    bridge.moved.connect(moved)
+    bridge.finished.connect(app.quit)
+    # small jobs finish before anyone could read a window
+    eraser_done = threading.Event()
+    QTimer.singleShot(600, lambda: None if eraser_done.is_set() else dialog.show())
+
+    def work():
+        try:
+            eraser.erase(paths)
+            trim(eraser.mounts)
+        finally:
+            eraser_done.set()
+            bridge.finished.emit()
+
+    threading.Thread(target=work, daemon=True).start()
+    app.exec()
+    dialog.hide()
+
+    if eraser.failed:
+        lines = "\n".join(f"• {os.path.basename(p)}: {why}" for p, why in eraser.failed[:8])
+        more = f"\n…and {len(eraser.failed) - 8} more" if len(eraser.failed) > 8 else ""
+        QMessageBox.warning(None, "Delete for good", "Some items weren't deleted:\n\n" + lines + more)
+        return 2
+    return 0
+
+
+def main(argv):
+    ask, gui, paths, rest = True, True, [], False
+    for a in argv:
+        if rest:
+            paths.append(a)
+        elif a == "--":
+            rest = True
+        elif a == "--yes":
+            ask = False
+        elif a == "--no-gui":
+            gui = False
+        elif a in ("-h", "--help"):
+            print("usage: mcos-secure-delete [--yes] [--no-gui] [--] PATH...")
+            return 0
+        else:
+            paths.append(a)
+    paths = [p for p in paths if p]
+    if not paths:
+        print("usage: mcos-secure-delete [--yes] [--no-gui] [--] PATH...", file=sys.stderr)
+        return 2
+    if gui and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return run_gui(paths, ask and confirm_wanted())
+    if ask:
+        answer = input(f"Erase {len(paths)} item(s) for good? They can't be recovered. [y/N] ")
+        if answer.strip().lower() not in ("y", "yes"):
+            return 1
+    eraser = Eraser()
+    eraser.erase(paths)
+    trim(eraser.mounts)
+    for p, why in eraser.failed:
+        print(f"{p}: {why}", file=sys.stderr)
+    return 2 if eraser.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

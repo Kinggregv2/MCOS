@@ -1,0 +1,132 @@
+diff --git a/src/dolphincontextmenu.cpp b/src/dolphincontextmenu.cpp
+index b9b6edd..d7869f9 100644
+--- a/src/dolphincontextmenu.cpp
++++ b/src/dolphincontextmenu.cpp
+@@ -415,7 +415,7 @@ void DolphinContextMenu::insertDefaultItemActions(const KFileItemListProperties
+     addSeparator();
+ 
+     // Insert 'Move to Trash' and/or 'Delete'
+-    const bool showDeleteAction = (KSharedConfig::openConfig()->group(QStringLiteral("KDE")).readEntry("ShowDeleteCommand", false) || !properties.isLocal());
++    const bool showDeleteAction = (KSharedConfig::openConfig()->group(QStringLiteral("KDE")).readEntry("ShowDeleteCommand", true) || !properties.isLocal());
+     const bool showMoveToTrashAction = (properties.isLocal() && properties.supportsMoving());
+ 
+     if (showDeleteAction && showMoveToTrashAction) {
+diff --git a/src/dolphinpart.cpp b/src/dolphinpart.cpp
+index 939d08b..80996b4 100644
+--- a/src/dolphinpart.cpp
++++ b/src/dolphinpart.cpp
+@@ -390,7 +390,7 @@ void DolphinPart::slotOpenContextMenu(const QPoint &pos, const KFileItem &_item,
+ 
+         if (capabilities.supportsDeleting()) {
+             const bool showDeleteAction =
+-                (KSharedConfig::openConfig()->group(QStringLiteral("KDE")).readEntry("ShowDeleteCommand", false) || !item.isLocalFile());
++                (KSharedConfig::openConfig()->group(QStringLiteral("KDE")).readEntry("ShowDeleteCommand", true) || !item.isLocalFile());
+             const bool showMoveToTrashAction = capabilities.isLocal() && supportsMoving;
+ 
+             if (showDeleteAction && showMoveToTrashAction) {
+diff --git a/src/mcossecuredelete.h b/src/mcossecuredelete.h
+new file mode 100644
+index 0000000..f116e54
+--- /dev/null
++++ b/src/mcossecuredelete.h
+@@ -0,0 +1,34 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ * MC-OS: "Delete" (Shift+Delete, or Delete in the right-click menu) erases local
++ * files for good: /usr/bin/mcos-secure-delete asks, overwrites what the drive allows,
++ * deletes, and has an SSD forget the old blocks. "Move to Trash" is unchanged.
++ */
++#pragma once
++
++#include <QFileInfo>
++#include <QList>
++#include <QProcess>
++#include <QStringList>
++#include <QUrl>
++
++namespace MCOS
++{
++// true: mcos-secure-delete took the job. false: do the normal KIO delete (remote
++// files, trash:/ items, or no mcos-secure-delete on this system).
++inline bool secureDelete(const QList<QUrl> &urls)
++{
++    static const QString tool = QStringLiteral("/usr/bin/mcos-secure-delete");
++    if (urls.isEmpty() || !QFileInfo(tool).isExecutable()) {
++        return false;
++    }
++    QStringList args{QStringLiteral("--")};
++    for (const QUrl &url : urls) {
++        if (!url.isLocalFile()) {
++            return false;
++        }
++        args << url.toLocalFile();
++    }
++    return QProcess::startDetached(tool, args);
++}
++}
+diff --git a/src/panels/folders/treeviewcontextmenu.cpp b/src/panels/folders/treeviewcontextmenu.cpp
+index 1a63ac9..db81ed6 100644
+--- a/src/panels/folders/treeviewcontextmenu.cpp
++++ b/src/panels/folders/treeviewcontextmenu.cpp
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "treeviewcontextmenu.h"
++#include "../../mcossecuredelete.h"
+ 
+ #include "folderspanel.h"
+ #include "global.h"
+@@ -74,7 +75,7 @@ void TreeViewContextMenu::open(const QPoint &pos)
+         // insert 'Move to Trash' and (optionally) 'Delete'
+         KSharedConfig::Ptr globalConfig = KSharedConfig::openConfig(QStringLiteral("kdeglobals"), KConfig::IncludeGlobals);
+         KConfigGroup configGroup(globalConfig, QStringLiteral("KDE"));
+-        bool showDeleteCommand = configGroup.readEntry("ShowDeleteCommand", false);
++        bool showDeleteCommand = configGroup.readEntry("ShowDeleteCommand", true);
+ 
+         const QUrl url = m_fileItem.url();
+         if (url.isLocalFile()) {
+@@ -194,6 +195,9 @@ void TreeViewContextMenu::moveToTrash()
+ 
+ void TreeViewContextMenu::deleteItem()
+ {
++    if (MCOS::secureDelete({m_fileItem.url()})) {
++        return;
++    }
+     using Iface = KIO::AskUserActionInterface;
+     auto *deleteJob = new KIO::DeleteOrTrashJob(QList{m_fileItem.url()}, Iface::Delete, Iface::DefaultConfirmation, m_parent);
+     deleteJob->start();
+diff --git a/src/settings/contextmenu/contextmenusettingspage.cpp b/src/settings/contextmenu/contextmenusettingspage.cpp
+index 9c29e77..c3edc61 100644
+--- a/src/settings/contextmenu/contextmenusettingspage.cpp
++++ b/src/settings/contextmenu/contextmenusettingspage.cpp
+@@ -37,7 +37,7 @@
+ 
+ namespace
+ {
+-const bool ShowDeleteDefault = false;
++const bool ShowDeleteDefault = true; // MC-OS
+ const char VersionControlServicePrefix[] = "_version_control_";
+ const char DeleteService[] = "_delete";
+ const char CopyToMoveToService[] = "_copy_to_move_to";
+diff --git a/src/views/dolphinview.cpp b/src/views/dolphinview.cpp
+index d61858f..bc8e0ad 100644
+--- a/src/views/dolphinview.cpp
++++ b/src/views/dolphinview.cpp
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "dolphinview.h"
++#include "mcossecuredelete.h"
+ 
+ #include "dolphin_detailsmodesettings.h"
+ #include "dolphin_generalsettings.h"
+@@ -920,6 +921,9 @@ void DolphinView::trashSelectedItems()
+ void DolphinView::deleteSelectedItems()
+ {
+     const QList<QUrl> list = simplifiedSelectedUrls();
++    if (MCOS::secureDelete(list)) {
++        return;
++    }
+ 
+     using Iface = KIO::AskUserActionInterface;
+     auto *trashJob = new KIO::DeleteOrTrashJob(list, Iface::Delete, Iface::DefaultConfirmation, this);

@@ -28,6 +28,12 @@ MC-OS changes:
   restart after pauses, MTU probing. Also 10 parallel dnf downloads
   (`root/usr/share/dnf5/libdnf.conf.d/`) and Wi-Fi power saving off
   (`root/usr/lib/NetworkManager/conf.d/`). In mcos-core, so MC-OS Update brings it to every MC-OS
+- Delete for good (`root/usr/bin/mcos-secure-delete`, `packages/dolphin/`): in Dolphin,
+  Shift+Delete and right-click > Delete erase files so they can't be recovered (contents
+  overwritten where the drive keeps them in place, then TRIM so SSDs erase the freed
+  space). The Delete key still moves to the Trash, and Empty Trash works as before.
+  Dolphin is rebuilt with a small patch for this; MC-OS Update installs it from the
+  `core-*` release instead of Fedora's
 - `version.json`: the Fedora version the newest MC-OS is based on. Raise it
   (for example to `46`) once MC-OS has been tested on the new Fedora; every
   MC-OS computer is then offered the upgrade through MC-OS Update.

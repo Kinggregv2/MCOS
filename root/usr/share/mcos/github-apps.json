@@ -1,5 +1,7 @@
 [
   {"name": "MC-OS", "repo": "Kinggregv2/MCOS", "rpm": "mcos-core"},
+  {"name": "Dolphin (MC-OS)", "repo": "Kinggregv2/MCOS", "rpm": "dolphin"},
+  {"name": "Dolphin libraries (MC-OS)", "repo": "Kinggregv2/MCOS", "rpm": "dolphin-libs"},
   {"name": "MC-Browser", "repo": "Kinggregv2/MC-Browser", "rpm": "mcbrowser"},
   {"name": "MC OS Launcher", "repo": "MCOperatingSystem/MC-launcher", "rpm": "mcos-launcher"},
   {"name": "MCOS Store", "repo": "Kinggregv2/MCOS-store", "rpm": "mcos-store"},

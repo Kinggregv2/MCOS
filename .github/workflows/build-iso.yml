@@ -5,7 +5,7 @@ on:
     paths-ignore: ["**.md"]
   workflow_dispatch:
   schedule:
-    - cron: "17 4 1 * *" # monthly, so the ISO ships recent Fedora updates
+    - cron: "17 4 * * 1" # weekly: recent Fedora updates, and Dolphin rebuilt on Fedora's newest
 
 permissions:
   contents: write # publishing mcos-core as a release
@@ -133,7 +133,9 @@ jobs:
         run: |
           f=$(ls mcos-repo/mcos-core-*.rpm)
           v=$(basename "$f" .x86_64.rpm); v=${v#mcos-core-}
-          gh release create "core-$v" "$f" --target "$GITHUB_SHA" --latest \
+          # Dolphin with MC-OS's patch (packages/dolphin/), which MC-OS Update installs from here
+          dolphin=$(ls mcos-repo/dolphin-[0-9]*.x86_64.rpm mcos-repo/dolphin-libs-[0-9]*.x86_64.rpm)
+          gh release create "core-$v" "$f" $dolphin --target "$GITHUB_SHA" --latest \
             --title "MC-OS core $v" \
             --notes "MC-OS's own programs and settings at ${GITHUB_SHA::7}. MC-OS Update installs this by itself."
           # keep the newest 10

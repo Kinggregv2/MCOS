@@ -1,0 +1,17 @@
+#!/usr/bin/bash
+# MC-OS: tells the drive under each given mount point which space is free (TRIM), so an
+# SSD or USB stick erases what mcos-secure-delete just deleted. Run through pkexec (no
+# password for the person at the computer, see org.mcos.trim.policy). Only acts on
+# mount points the system has mounted; fstrim itself never touches used space.
+set -uo pipefail
+export LANG=C.UTF-8
+(( $# )) || { echo "usage: $0 MOUNTPOINT..." >&2; exit 2; }
+mapfile -t mounted < <(awk '{ gsub(/\\040/, " ", $2); print $2 }' /proc/self/mounts)
+for mp in "$@"; do
+    ok=0
+    for m in "${mounted[@]}"; do [[ $m == "$mp" ]] && { ok=1; break; }; done
+    (( ok )) || { echo "not a mount point: $mp" >&2; continue; }
+    sync -f -- "$mp" 2>/dev/null
+    fstrim -- "$mp" 2>/dev/null || echo "$mp: this drive doesn't support TRIM" >&2
+done
+exit 0

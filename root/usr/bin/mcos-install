@@ -810,7 +810,17 @@ class Setup(QStackedWidget):
         self._drives_worker = w
         w.start()
 
+    def serial(self, text):
+        """CI's install test follows along on the serial port."""
+        if self.auto:
+            try:
+                with open("/dev/ttyS0", "w") as port:
+                    port.write("MC OS Setup: " + text + "\n")
+            except OSError:
+                pass
+
     def go(self, page, remember=True):
+        self.serial("page " + type(page).__name__)
         if remember and self.currentWidget() is not page:
             self.history.append(self.currentWidget())
         self.setCurrentWidget(page)
@@ -858,12 +868,7 @@ class Setup(QStackedWidget):
     def backend_output(self):
         while self.proc.canReadLine():
             line = bytes(self.proc.readLine()).decode(errors="replace").strip()
-            if self.auto:  # CI's install test follows along on the serial port
-                try:
-                    with open("/dev/ttyS0", "w") as serial:
-                        serial.write("MC OS Setup: " + line + "\n")
-                except OSError:
-                    pass
+            self.serial(line)
             if line.startswith("PROGRESS "):
                 _, pct, what = (line.split(" ", 2) + [""])[:3]
                 self.installing.bar.setValue(int(pct))
@@ -900,6 +905,8 @@ class Setup(QStackedWidget):
             self.password.finish()
         elif cur is self.erase:
             if not self.drives:
+                self.serial("no drives found yet: " + subprocess.run(
+                    [BACKEND, "drives"], capture_output=True, text=True).stderr[-300:])
                 self.refresh_drives()
                 QTimer.singleShot(2000, self.auto_step)
                 return

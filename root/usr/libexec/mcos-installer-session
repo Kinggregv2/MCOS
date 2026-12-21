@@ -16,5 +16,8 @@ export XCURSOR_THEME=breeze_cursors
 while :; do
     layout=$(cat "$state/keyboard" 2>/dev/null || echo us)
     XKB_DEFAULT_LAYOUT=$layout cage -d -s -- /usr/bin/mcos-install
+    code=$?
+    echo "mcos-installer-session: cage ended with code $code"
+    grep -q mcos.autoinstall /proc/cmdline && echo "MC OS Setup: cage ended with code $code" >/dev/ttyS0 2>/dev/null
     sleep 1
 done

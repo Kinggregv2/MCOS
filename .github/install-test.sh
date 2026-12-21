@@ -52,7 +52,7 @@ type_text() {  # type_text <qmp socket> <text>: types letters, digits and '-', t
 # ---- 1. install (Setup powers the machine off when it's done)
 sudo "${qemu_base[@]}" -cdrom "$iso" \
     -kernel "$work/vmlinuz" -initrd "$work/initrd" \
-    -append "$opts mcos.autoinstall console=ttyS0,115200 console=tty0" \
+    -append "$opts mcos.autoinstall systemd.show_status=1 systemd.journald.forward_to_console=1 console=tty0 console=ttyS0,115200" \
     -serial "file:$out/install-serial.log" \
     -qmp "unix:$work/qmp1.sock,server,nowait" -pidfile "$work/qemu1.pid" &
 qpid=$!
@@ -60,11 +60,13 @@ t=0
 while kill -0 $qpid 2>/dev/null; do
     sleep 30; t=$((t + 30))
     if (( t % 60 == 0 )); then shot "$work/qmp1.sock" "install-$(printf %04d $t)s"; fi
-    if (( t >= 3600 )); then
-        echo "::error::The install didn't finish within an hour"
+    if (( t >= 2700 )); then
+        echo "::error::The install didn't finish within 45 minutes"
         sudo chown "$USER" "$out/install-serial.log" 2>/dev/null || true
-        echo "--- serial (last 150 lines) ---"
-        tail -n 150 "$out/install-serial.log" | cut -c1-300 || true
+        echo "--- serial: MC OS Setup, cage, the installer service ---"
+        grep -a -i -E "mcos|cage|Setup|qt\.|wayland|seat" "$out/install-serial.log" | cut -c1-300 | tail -n 120 || true
+        echo "--- serial (last 80 lines) ---"
+        tail -n 80 "$out/install-serial.log" | cut -c1-300 || true
         sudo kill "$(sudo cat "$work/qemu1.pid")" || true
         exit 1
     fi

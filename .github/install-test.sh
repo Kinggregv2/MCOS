@@ -8,7 +8,9 @@ set -euo pipefail
 iso=$(realpath "$1") out=$2
 mkdir -p "$out"
 work=$(mktemp -d)
-accel=tcg; [ -e /dev/kvm ] && accel=kvm
+. "$(dirname "$0")/qemu-machine.sh"
+cdrom "$iso"
+limit=$((2700 * slow)); (( limit > 9000 )) && limit=9000
 echo "accelerator: $accel"
 
 # the ISO's kernel, start-up image and boot options (from its GRUB menu)
@@ -24,13 +26,12 @@ echo "kernel: $kernel  initrd: $initrd  options: $opts"
 xorriso -osirrox on -indev "$iso" -extract "$kernel" "$work/vmlinuz" -extract "$initrd" "$work/initrd" >/dev/null 2>&1
 chmod 644 "$work/vmlinuz" "$work/initrd"
 
-cp /usr/share/OVMF/OVMF_VARS_4M.fd "$work/vars.fd"
+cp "$uefi_vars" "$work/vars.fd"
 qemu-img create -f qcow2 "$work/disk.qcow2" 64G >/dev/null
-qemu_base=(qemu-system-x86_64 -machine q35,accel=$accel -cpu max -smp 4 -m 6144
-    -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
+qemu_base=("${machine[@]}"
     -drive if=pflash,format=raw,file="$work/vars.fd"
     -drive file="$work/disk.qcow2",if=virtio,format=qcow2
-    -vga virtio -display none -nic user,model=virtio-net-pci)
+    -nic user,model=virtio-net-pci)
 
 shot() {  # shot <qmp socket> <name>
     printf '{"execute":"qmp_capabilities"}\n{"execute":"screendump","arguments":{"filename":"%s/s.ppm"}}\n' "$work" |
@@ -50,9 +51,9 @@ type_text() {  # type_text <qmp socket> <text>: types letters, digits and '-', t
 }
 
 # ---- 1. install (Setup powers the machine off when it's done)
-sudo "${qemu_base[@]}" -cdrom "$iso" \
+sudo "${qemu_base[@]}" "${cd_args[@]}" \
     -kernel "$work/vmlinuz" -initrd "$work/initrd" \
-    -append "$opts mcos.autoinstall systemd.show_status=1 systemd.journald.forward_to_console=1 console=tty0 console=ttyS0,115200" \
+    -append "$opts mcos.autoinstall systemd.show_status=1 systemd.journald.forward_to_console=1 console=tty0 console=$serial,115200" \
     -serial "file:$out/install-serial.log" \
     -qmp "unix:$work/qmp1.sock,server,nowait" -pidfile "$work/qemu1.pid" &
 qpid=$!
@@ -60,8 +61,8 @@ t=0
 while kill -0 $qpid 2>/dev/null; do
     sleep 30; t=$((t + 30))
     if (( t % 60 == 0 )); then shot "$work/qmp1.sock" "install-$(printf %04d $t)s"; fi
-    if (( t >= 2700 )); then
-        echo "::error::The install didn't finish within 45 minutes"
+    if (( t >= limit )); then
+        echo "::error::The install didn't finish within $((limit / 60)) minutes"
         sudo chown "$USER" "$out/install-serial.log" 2>/dev/null || true
         echo "--- serial: MC OS Setup, cage, the installer service ---"
         grep -a -i -E "mcos|cage|Setup|qt\.|wayland|seat" "$out/install-serial.log" | cut -c1-300 | tail -n 120 || true
@@ -82,14 +83,14 @@ fi
 echo "disk: $(sudo qemu-img info "$work/disk.qcow2" | grep 'disk size')"
 
 # ---- 2. start the installed MC OS (no ISO), unlock it, see the desktop
-sudo "${qemu_base[@]}" -boot c \
+sudo "${qemu_base[@]}" \
     -serial "file:$out/firstboot-serial.log" \
     -qmp "unix:$work/qmp2.sock,server,nowait" -pidfile "$work/qemu2.pid" &
 qpid=$!
-for at in 20 45 75; do sleep $(( at - ${prev:-0} )); prev=$at; shot "$work/qmp2.sock" "firstboot-${at}s"; done
+for at in 20 45 75; do sleep $(( (at - ${prev:-0}) * slow )); prev=$at; shot "$work/qmp2.sock" "firstboot-${at}s"; done
 type_text "$work/qmp2.sock" mcos-test
 prev=0
-for at in 30 60 120 180; do sleep $(( at - prev )); prev=$at; shot "$work/qmp2.sock" "unlocked-${at}s"; done
+for at in 30 60 120 180; do sleep $(( (at - prev) * slow )); prev=$at; shot "$work/qmp2.sock" "unlocked-${at}s"; done
 sudo kill "$(sudo cat "$work/qemu2.pid")" 2>/dev/null || true
 wait $qpid 2>/dev/null || true
 sudo chown "$USER" "$out/firstboot-serial.log" 2>/dev/null || true

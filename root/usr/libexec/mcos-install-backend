@@ -28,6 +28,8 @@ import time
 
 LOG = "/tmp/mcos-install.log"
 TARGET = "/mnt/mcos-target"
+# how this processor's UEFI start-up files are named (shimx64.efi, BOOTAA64.EFI...)
+EFI_ARCH = "aa64" if os.uname().machine == "aarch64" else "x64"
 USER = "mcos"
 USER_NAME = "MC OS"
 HOSTNAME = "mcos"
@@ -251,7 +253,7 @@ def copy_system(start, end):
     efi_src = src + "/boot/efi"
     if os.path.isdir(efi_src + "/EFI"):
         run("cp", "-r", "--no-preserve=all", efi_src + "/EFI", TARGET + "/boot/efi/")
-    shim = TARGET + "/boot/efi/EFI/fedora/shimx64.efi"
+    shim = f"{TARGET}/boot/efi/EFI/fedora/shim{EFI_ARCH}.efi"
     if not os.path.exists(shim):
         # the boot files on the USB stick itself (same signed shim + grub)
         usb = "/run/initramfs/live/EFI/BOOT"
@@ -261,9 +263,9 @@ def copy_system(start, end):
         os.makedirs(TARGET + "/boot/efi/EFI/BOOT", exist_ok=True)
         for f in os.listdir(usb):
             low = f.lower()
-            if low == "bootx64.efi":
+            if low == f"boot{EFI_ARCH}.efi":
                 shutil.copy(f"{usb}/{f}", shim)
-                shutil.copy(f"{usb}/{f}", TARGET + "/boot/efi/EFI/BOOT/BOOTX64.EFI")
+                shutil.copy(f"{usb}/{f}", f"{TARGET}/boot/efi/EFI/BOOT/BOOT{EFI_ARCH.upper()}.EFI")
             elif low.endswith(".efi"):
                 shutil.copy(f"{usb}/{f}", TARGET + "/boot/efi/EFI/fedora/" + low)
                 shutil.copy(f"{usb}/{f}", TARGET + "/boot/efi/EFI/BOOT/" + low)
@@ -456,7 +458,7 @@ def make_bootable(disk, cmdline, machine_id, boot_uuid):
         for m in re.finditer(r"^Boot([0-9A-F]{4})\*? MC OS\s*$", out, re.M):
             run("efibootmgr", "-b", m.group(1), "-B", check=False)
         run("efibootmgr", "-c", "-d", disk, "-p", "1", "-L", "MC OS",
-            "-l", r"\EFI\fedora\shimx64.efi", check=False)
+            "-l", rf"\EFI\fedora\shim{EFI_ARCH}.efi", check=False)
 
 
 def label_files():

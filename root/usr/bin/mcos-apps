@@ -38,6 +38,12 @@ GROUPS = [
 ]
 OTHER = ["libreoffice", "langpacks"]
 
+# These only exist for Intel/AMD computers: not offered on ARM ones
+if os.uname().machine != "x86_64":
+    for _id in ("discord", "steam", "artcraft"):
+        del APPS[_id]
+    GROUPS = [("Art", "Blender", ["blender"]), ("Security", "KeePassXC password manager", ["keepassxc"])]
+
 
 def installed(app_id):
     kind, name = APPS[app_id][2]

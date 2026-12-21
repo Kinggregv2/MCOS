@@ -21,7 +21,8 @@ python3 -c 'import json, sys; json.load(open(sys.argv[1]))' root/usr/share/mcos/
 find root -name __pycache__ -prune -exec rm -rf {} +
 (( fail == 0 )) || { echo "mcos-core: a file above is broken; not packing it"; exit 1; }
 
-version=$(date -u +%Y%m%d.%H%M)
+# (the workflow gives the Intel/AMD and the ARM build the same version)
+version=${MCOS_CORE_VERSION:-$(date -u +%Y%m%d.%H%M)}
 stage=$(mktemp -d)
 cp -a root/usr "$stage/"
 mkdir -p "$stage/etc/xdg/autostart"

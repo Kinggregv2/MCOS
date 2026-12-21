@@ -90,7 +90,9 @@ fi
 # turns this back into the normal login screen on the installed system.
 #--------------------------------------
 if [[ "$kiwi_profiles" == *"KDE-Desktop-Live"* ]]; then
-	systemctl disable sddm.service || true
+	# no login screen on the USB stick (Fedora 45 KDE uses Plasma Login; older ones SDDM)
+	systemctl disable plasmalogin.service sddm.service 2>/dev/null || true
+	rm -f /etc/systemd/system/display-manager.service
 	systemctl enable mcos-installer.service
 	systemctl set-default graphical.target
 fi

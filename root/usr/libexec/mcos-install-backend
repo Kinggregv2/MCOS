@@ -357,9 +357,11 @@ def configure(cfg, esp, boot, main, mapped, luks):
     run("chpasswd", chroot=True, input=f"{USER}:{pw}\nroot:{pw}\n")
     run("passwd", "-u", "root", chroot=True, check=False)
     # the drive's unlock screen is the login: straight to the desktop after it
-    write("/etc/sddm.conf.d/50-mcos-autologin.conf",
-          "# MC-OS: the drive is encrypted, its unlock screen is the login\n"
-          f"[Autologin]\nUser={USER}\nSession=plasma\n")
+    # (Plasma Login on Fedora 45 KDE, SDDM before it)
+    autologin = ("# MC-OS: the drive is encrypted, its unlock screen is the login\n"
+                 f"[Autologin]\nUser={USER}\nSession=plasma\n")
+    write("/etc/plasmalogin.conf.d/50-mcos-autologin.conf", autologin)
+    write("/etc/sddm.conf.d/50-mcos-autologin.conf", autologin)
 
     # --- the Minecraft launcher they picked; the other one goes
     other = "mcos-launcher" if cfg.get("launcher") == "atlauncher" else "atlauncher"
@@ -380,7 +382,9 @@ def configure(cfg, esp, boot, main, mapped, luks):
     for unit in ("mcos-installer.service", "livesys.service", "livesys-late.service",
                  "plasma-setup.service"):
         run("systemctl", f"--root={TARGET}", "disable", unit, check=False)
-    run("systemctl", f"--root={TARGET}", "enable", "sddm.service")
+    units = TARGET + "/usr/lib/systemd/system/"
+    login = "plasmalogin.service" if os.path.exists(units + "plasmalogin.service") else "sddm.service"
+    run("systemctl", f"--root={TARGET}", "enable", "--force", login)
     run("systemctl", f"--root={TARGET}", "set-default", "graphical.target")
     for f in ("/etc/sysconfig/livesys", "/etc/sddm.conf.d/zz-live-sddm.conf",
               "/etc/sddm.conf.d/50-mcos-installer.conf"):

@@ -95,7 +95,7 @@ wait $qpid 2>/dev/null || true
 sudo chown "$USER" "$out/firstboot-serial.log" 2>/dev/null || true
 log=$out/firstboot-serial.log
 echo "--- installed system's start (serial) ---"
-grep -a -E "cryptsetup|Reached target|sddm|of User mcos|Failed|FAILED" "$log" | tail -n 60 || true
+grep -a -E "cryptsetup|Reached target|plasmalogin|sddm|of User mcos|Failed|FAILED" "$log" | tail -n 60 || true
 ok=1
 grep -a -q -E "Finished systemd-cryptsetup|Reached target cryptsetup" "$log" || { echo "::error::The drive wasn't unlocked"; ok=0; }
 grep -a -q "Reached target graphical" "$log" || { echo "::error::The installed system didn't reach its desktop target"; ok=0; }

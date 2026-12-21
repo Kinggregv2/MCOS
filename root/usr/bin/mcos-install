@@ -844,6 +844,7 @@ class Setup(QStackedWidget):
         self.go(self.installing, remember=False)
         cfg = {k: self.state[k] for k in ("disk", "password", "launcher", "language",
                                           "keyboard", "timezone")}
+        cfg["test"] = self.auto
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self.backend_output)
@@ -857,6 +858,12 @@ class Setup(QStackedWidget):
     def backend_output(self):
         while self.proc.canReadLine():
             line = bytes(self.proc.readLine()).decode(errors="replace").strip()
+            if self.auto:  # CI's install test follows along on the serial port
+                try:
+                    with open("/dev/ttyS0", "w") as serial:
+                        serial.write("MC OS Setup: " + line + "\n")
+                except OSError:
+                    pass
             if line.startswith("PROGRESS "):
                 _, pct, what = (line.split(" ", 2) + [""])[:3]
                 self.installing.bar.setValue(int(pct))

@@ -68,6 +68,7 @@ while kill -0 $qpid 2>/dev/null; do
 done
 sudo chown "$USER" "$out/install-serial.log" 2>/dev/null || true
 echo "install finished after ${t}s"
+grep -a "MC OS Setup:" "$out/install-serial.log" | awk '!seen[$0]++' | tail -n 40 || true
 if grep -q "MC OS autoinstall FAILED" "$out/install-serial.log" 2>/dev/null; then
     grep -a -A200 "MC OS autoinstall FAILED" "$out/install-serial.log" | tail -n 120
     echo "::error::MC OS Setup reported a failed install"
@@ -86,4 +87,13 @@ prev=0
 for at in 30 60 120 180; do sleep $(( at - prev )); prev=$at; shot "$work/qmp2.sock" "unlocked-${at}s"; done
 sudo kill "$(sudo cat "$work/qemu2.pid")" 2>/dev/null || true
 wait $qpid 2>/dev/null || true
-echo "done: look at the screenshots"
+sudo chown "$USER" "$out/firstboot-serial.log" 2>/dev/null || true
+log=$out/firstboot-serial.log
+echo "--- installed system's start (serial) ---"
+grep -a -E "cryptsetup|Reached target|sddm|of User mcos|Failed|FAILED" "$log" | tail -n 60 || true
+ok=1
+grep -a -q -E "Finished systemd-cryptsetup|Reached target cryptsetup" "$log" || { echo "::error::The drive wasn't unlocked"; ok=0; }
+grep -a -q "Reached target graphical" "$log" || { echo "::error::The installed system didn't reach its desktop target"; ok=0; }
+grep -a -q -E "of User mcos|session-[0-9]+\.scope" "$log" || { echo "::error::Nobody was logged in (no autologin)"; ok=0; }
+(( ok )) && echo "install test passed: unlocked, booted, logged in"
+(( ok ))

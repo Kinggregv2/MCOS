@@ -1,9 +1,24 @@
 // MC-OS: the computer's admin users (group wheel) can update and install the
 // optional MC-OS apps, and set up the Minecraft server (the console session has no
 // password prompt), without typing their password, when sitting at the computer.
+// Updating apps never asks either (user's ask, Dec 21): MCOS Store updates (only of
+// apps already installed, downloaded by its helper from their GitHub releases),
+// Discover/PackageKit updates and installs from the signed system repositories
+// (not unsigned packages, not removing), and Flatpak updates.
+var mcosNoPassword = [
+    "org.mcos.update", "org.mcos.apps", "org.mcos.server",
+    "org.mcos.store.update",
+    "org.freedesktop.packagekit.system-update",
+    "org.freedesktop.packagekit.system-sources-refresh",
+    "org.freedesktop.packagekit.trigger-offline-update",
+    "org.freedesktop.packagekit.clear-offline-update",
+    "org.freedesktop.packagekit.package-install",
+    "org.freedesktop.Flatpak.app-update",
+    "org.freedesktop.Flatpak.runtime-update",
+    "org.freedesktop.Flatpak.appstream-update",
+];
 polkit.addRule(function(action, subject) {
-    if ((action.id == "org.mcos.update" || action.id == "org.mcos.apps" ||
-         action.id == "org.mcos.server") && subject.local && subject.active &&
+    if (mcosNoPassword.indexOf(action.id) >= 0 && subject.local && subject.active &&
         subject.isInGroup("wheel")) {
         return polkit.Result.YES;
     }

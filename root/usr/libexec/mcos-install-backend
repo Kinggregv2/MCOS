@@ -384,6 +384,11 @@ def configure(cfg, esp, boot, main, mapped, luks):
     for unit in ("mcos-installer.service", "livesys.service", "livesys-late.service",
                  "plasma-setup.service"):
         run("systemctl", f"--root={TARGET}", "disable", unit, check=False)
+    # the USB stick's "no login screen" preset and masks (config.sh)
+    if os.path.exists(TARGET + "/etc/systemd/system-preset/00-mcos-live.preset"):
+        os.remove(TARGET + "/etc/systemd/system-preset/00-mcos-live.preset")
+    for unit in ("plasmalogin.service", "sddm.service"):
+        run("systemctl", f"--root={TARGET}", "unmask", unit, check=False)
     units = TARGET + "/usr/lib/systemd/system/"
     login = "plasmalogin.service" if os.path.exists(units + "plasmalogin.service") else "sddm.service"
     run("systemctl", f"--root={TARGET}", "enable", "--force", login)

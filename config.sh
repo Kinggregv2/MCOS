@@ -91,8 +91,15 @@ fi
 #--------------------------------------
 if [[ "$kiwi_profiles" == *"KDE-Desktop-Live"* ]]; then
 	# no login screen on the USB stick (Fedora 45 KDE uses Plasma Login; older ones SDDM)
+	# The USB stick starts as a "first boot" (machine-id uninitialized), when systemd
+	# applies the presets again and Fedora's would turn the login screen back on: a
+	# preset that sorts first, and masks to be sure. mcos-install-backend undoes both.
+	mkdir -p /etc/systemd/system-preset
+	printf 'enable mcos-installer.service\ndisable plasmalogin.service\ndisable sddm.service\n' \
+		>/etc/systemd/system-preset/00-mcos-live.preset
 	systemctl disable plasmalogin.service sddm.service 2>/dev/null || true
 	rm -f /etc/systemd/system/display-manager.service
+	systemctl mask plasmalogin.service sddm.service
 	systemctl enable mcos-installer.service
 	systemctl set-default graphical.target
 fi

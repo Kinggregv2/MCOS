@@ -62,6 +62,9 @@ while kill -0 $qpid 2>/dev/null; do
     if (( t % 60 == 0 )); then shot "$work/qmp1.sock" "install-$(printf %04d $t)s"; fi
     if (( t >= 3600 )); then
         echo "::error::The install didn't finish within an hour"
+        sudo chown "$USER" "$out/install-serial.log" 2>/dev/null || true
+        echo "--- serial (last 150 lines) ---"
+        tail -n 150 "$out/install-serial.log" | cut -c1-300 || true
         sudo kill "$(sudo cat "$work/qemu1.pid")" || true
         exit 1
     fi

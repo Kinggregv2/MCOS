@@ -32,7 +32,7 @@
 		</source>
 	</repository>
 
-	<!-- Packages MC-OS rebuilds itself (made by .github/build-iso.sh), e.g. plasma-setup -->
+	<!-- Packages MC-OS rebuilds itself (made by .github/build-iso.sh), e.g. Dolphin -->
 	<repository type="rpm-md" alias="mcos" priority="1" package_gpgcheck="false">
 		<source path="this://./mcos-repo"/>
 	</repository>
@@ -42,12 +42,22 @@
 		<package name="mokutil"/>
 		<package name="kdialog"/>
 
-		<!-- Per-user encryption: homes encrypted with each user's password -->
-		<package name="plasma-setup"/>  <!-- MC-OS build: one password for the encrypted drive and the account, from mcos-repo -->
+		<!-- MC OS Setup (root/usr/bin/mcos-install) asks everything before installing: no
+		     second setup after the restart -->
+		<ignore name="plasma-setup"/>
 		<!-- the MC-OS start/unlock screen (plymouth script theme with text) -->
 		<package name="plymouth-plugin-script"/>
 		<package name="plymouth-plugin-label"/>
 		<package name="cryptsetup"/>
+		<!-- MC OS Setup, the full-screen installer on the USB stick (root/usr/bin/mcos-install) -->
+		<package name="cage"/>          <!-- kiosk compositor it runs in -->
+		<package name="gdisk"/>         <!-- sgdisk: partitions -->
+		<package name="dosfstools"/>    <!-- the EFI partition -->
+		<package name="e2fsprogs"/>     <!-- /boot -->
+		<package name="btrfs-progs"/>
+		<package name="rsync"/>         <!-- copies MC OS onto the drive -->
+		<package name="efibootmgr"/>    <!-- puts MC OS in the computer's start-up list -->
+		<package name="parted"/>        <!-- partprobe -->
 
 		<!-- MC-OS Update tray app (root/usr/bin/mcos-update) -->
 		<package name="python3-pyqt6"/>
@@ -63,6 +73,7 @@
 		<!-- Apps added -->
 		<package name="gimp"/>     <!-- GIMP image editor, installed by default -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
+		<package name="discord"/>  <!-- Discord, from RPM Fusion nonfree; preinstalled (user asked Dec 21) -->
 		<!-- MCBROWSER: becomes the MC-Browser package when .github/build-iso.sh finds its release -->
 		<package name="audionodes"/>  <!-- Audio Nodes, from its GitHub release (mcos-repo) -->
 		<!-- MC-OS Sandbox: other Linux packages run in their own small VM -->
@@ -82,6 +93,7 @@
 		<package name="java-25-openjdk"/>   <!-- Minecraft 26.x needs Java 25 (Prism downloads older ones itself) -->
 		<package name="gamescope"/>         <!-- fullscreen game compositor the session runs in -->
 		<!-- MCOSLAUNCHER: becomes the MC OS launcher package when .github/build-iso.sh finds its release -->
+		<!-- ATLAUNCHER: becomes the ATLauncher package when .github/build-atlauncher.sh made it -->
 		<!-- MCOSSERVER: becomes the MC OS Server package when .github/build-iso.sh finds its release -->
 		<!-- MCOSSTORE: becomes the MCOS Store package when .github/build-iso.sh finds its release -->
 		<!-- MCSHARE: becomes the MC Share package when .github/build-iso.sh finds its release -->

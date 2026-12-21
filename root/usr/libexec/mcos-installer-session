@@ -1,0 +1,20 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: what the MC OS USB stick shows instead of a desktop: MC OS Setup
+# (/usr/bin/mcos-install), full screen in the "cage" kiosk compositor.
+# Started by mcos-installer.service on the USB stick only (the installed system
+# turns it off). Setup asks to be started again when the keyboard is changed, so
+# cage gets the new layout; if Setup ever closes or crashes it comes straight back.
+set -u
+state=/run/mcos-install
+mkdir -p "$state"
+export QT_QPA_PLATFORM=wayland
+export QT_QPA_PLATFORMTHEME=kde
+export QT_STYLE_OVERRIDE=Breeze
+export XDG_CURRENT_DESKTOP=KDE
+export XCURSOR_THEME=breeze_cursors
+while :; do
+    layout=$(cat "$state/keyboard" 2>/dev/null || echo us)
+    XKB_DEFAULT_LAYOUT=$layout cage -d -s -- /usr/bin/mcos-install
+    sleep 1
+done

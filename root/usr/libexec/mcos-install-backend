@@ -406,10 +406,20 @@ def configure(cfg, esp, boot, main, mapped, luks):
     return cmdline, machine_id, boot_uuid
 
 
+def kernel_image(ver):
+    """The kernel in /usr/lib/modules. On ARM computers Fedora's is the one that also picks the
+    hardware description (device tree) for Snapdragon laptops, under its own name."""
+    for name in ("vmlinuz-dtbloader.efi", "vmlinuz"):
+        path = f"{TARGET}/usr/lib/modules/{ver}/{name}"
+        if os.path.exists(path):
+            return path
+    return None
+
+
 def make_bootable(disk, cmdline, machine_id, boot_uuid):
     kernels = sorted(os.listdir(TARGET + "/lib/modules"),
                      key=lambda v: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", v)])
-    kernels = [k for k in kernels if os.path.exists(f"{TARGET}/lib/modules/{k}/vmlinuz")]
+    kernels = [k for k in kernels if kernel_image(k)]
     if not kernels:
         raise Failed("No kernel found in MC OS")
     for f in os.listdir(TARGET + "/boot"):
@@ -419,10 +429,13 @@ def make_bootable(disk, cmdline, machine_id, boot_uuid):
             shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
     os.makedirs(f"{TARGET}/boot/loader/entries", exist_ok=True)
     for i, ver in enumerate(reversed(kernels)):
-        shutil.copy2(f"{TARGET}/lib/modules/{ver}/vmlinuz", f"{TARGET}/boot/vmlinuz-{ver}")
-        hmac = f"{TARGET}/lib/modules/{ver}/.vmlinuz.hmac"
+        image = kernel_image(ver)
+        shutil.copy2(image, f"{TARGET}/boot/vmlinuz-{ver}")
+        # its checksum, with the name the kernel has in /boot
+        hmac = f"{os.path.dirname(image)}/.{os.path.basename(image)}.hmac"
         if os.path.exists(hmac):
-            shutil.copy2(hmac, f"{TARGET}/boot/.vmlinuz-{ver}.hmac")
+            with open(hmac) as f, open(f"{TARGET}/boot/.vmlinuz-{ver}.hmac", "w") as out:
+                out.write(f"{f.read().split()[0]}  vmlinuz-{ver}\n")
         say(86, "Getting MC OS ready to start")
         # generic start-up image: works on any hardware; it unlocks the drive by its UUID
         run("dracut", "--force", "--no-hostonly", "--kver", ver,

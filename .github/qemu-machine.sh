@@ -12,7 +12,7 @@ slow=1
 if [[ $(uname -m) == aarch64 ]]; then
     serial=ttyAMA0
     uefi_vars=/usr/share/AAVMF/AAVMF_VARS.fd
-    cpu=host; [[ $accel == tcg ]] && cpu=max,pauth-impdef=on slow=5
+    cpu=host; [[ $accel == tcg ]] && cpu=cortex-a72 slow=5  # "max" is much slower to imitate
     machine=(qemu-system-aarch64 -machine "virt,gic-version=max,accel=$accel" -cpu "$cpu" -smp 4 -m 6144
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd
         -device virtio-gpu-pci -device qemu-xhci -device usb-kbd -device usb-tablet -display none)

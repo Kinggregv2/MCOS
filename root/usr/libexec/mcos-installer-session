@@ -22,6 +22,8 @@ for _ in $(seq 50); do
     sleep 0.2
 done
 pidof plymouthd >/dev/null && { serial "plymouthd still running, killing it"; pkill -x plymouthd; sleep 1; }
+# Fedora 45's text console on tty1 (kmscon) also holds the graphics card
+systemctl stop kmsconvt@tty1.service 2>/dev/null
 fails=0
 while :; do
     layout=$(cat "$state/keyboard" 2>/dev/null || echo us)

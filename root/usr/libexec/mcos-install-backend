@@ -501,6 +501,17 @@ def unmount_all():
             run("cryptsetup", "close", name, check=False)
 
 
+def selinux_enforcing(on=None):
+    """Whether SELinux blocks things; on=True/False changes that."""
+    path = "/sys/fs/selinux/enforce"
+    if not os.path.exists(path):
+        return False
+    if on is not None:
+        run("setenforce", "1" if on else "0", check=False)
+    with open(path) as f:
+        return f.read().strip() == "1"
+
+
 def install(cfg):
     disk = cfg["disk"]
     if not any(d["path"] == disk for d in drives()) and disk != os.environ.get("MCOS_INSTALL_TEST_DISK"):
@@ -539,6 +550,11 @@ def main():
     cfg = json.load(sys.stdin)
     log("MC OS install started " + time.strftime("%Y-%m-%d %H:%M:%S"))
     log(json.dumps({k: v for k, v in cfg.items() if k != "password"}))
+    # SELinux would stop the new system's own tools (chpasswd) from changing files that have no
+    # labels yet; Fedora's installer also has it only warn while it installs
+    enforcing = selinux_enforcing()
+    if enforcing:
+        selinux_enforcing(False)
     try:
         install(cfg)
     except Exception as e:  # noqa: BLE001 - every failure must reach Setup's screen
@@ -546,6 +562,9 @@ def main():
         print(f"ERROR {e}", flush=True)
         unmount_all()
         sys.exit(1)
+    finally:
+        if enforcing:
+            selinux_enforcing(True)
 
 
 if __name__ == "__main__":

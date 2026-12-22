@@ -125,17 +125,36 @@ sudo "${qemu_base[@]}" \
 qpid=$!
 for at in 20 45 75; do sleep $(( (at - ${prev:-0}) * slow )); prev=$at; shot "$work/qmp2.sock" "firstboot-${at}s"; done
 type_text "$work/qmp2.sock" mcos-test
+log=$out/firstboot-serial.log
+seen() {  # seen <regex>: in the installed system's messages, without their colours
+    sudo cat "$log" | sed -E 's/\x1b\[[0-9;:?]*[a-zA-Z]//g' | tr -d '\r' | grep -a -q -E "$1"
+}
+unlocked='Finished systemd-cryptsetup|Reached target cryptsetup'
+desktop='Reached target graphical'
+login='New session .* of user .?mcos|session opened for user mcos'
+# the first start takes a while; stop waiting once the desktop session has started
 prev=0
-for at in 30 60 120 180; do sleep $(( (at - prev) * slow )); prev=$at; shot "$work/qmp2.sock" "unlocked-${at}s"; done
+for at in 30 60 120 180 240 300 420 540; do
+    sleep $(( (at - prev) * slow )); prev=$at; shot "$work/qmp2.sock" "unlocked-${at}s"
+    if seen "$login" && seen "$desktop"; then
+        sleep $((30 * slow)); shot "$work/qmp2.sock" "desktop"
+        break
+    fi
+done
 sudo kill "$(sudo cat "$work/qemu2.pid")" 2>/dev/null || true
 wait $qpid 2>/dev/null || true
-sudo chown "$USER" "$out/firstboot-serial.log" 2>/dev/null || true
-log=$out/firstboot-serial.log
-echo "--- installed system's start (serial) ---"
-grep -a -E "cryptsetup|Reached target|plasmalogin|sddm|of User mcos|Failed|FAILED" "$log" | tail -n 60 || true
 ok=1
-grep -a -q -E "Finished systemd-cryptsetup|Reached target cryptsetup" "$log" || { echo "::error::The drive wasn't unlocked"; ok=0; }
-grep -a -q "Reached target graphical" "$log" || { echo "::error::The installed system didn't reach its desktop target"; ok=0; }
-grep -a -q -E "of User mcos|session-[0-9]+\.scope" "$log" || { echo "::error::Nobody was logged in (no autologin)"; ok=0; }
-(( ok )) && echo "install test passed: unlocked, booted, logged in"
+seen "$unlocked" || { echo "::error::The drive wasn't unlocked"; ok=0; }
+seen "$desktop" || { echo "::error::The installed system didn't reach its desktop target"; ok=0; }
+seen "$login" || { echo "::error::Nobody was logged in (no autologin)"; ok=0; }
+seen 'Started .*plasma-plasmashell|plasmashell\[[0-9]+\]' || { echo "::error::The desktop (plasmashell) didn't start"; ok=0; }
+sudo chown "$USER" "$log" 2>/dev/null || true
+sed -E 's/\x1b\[[0-9;:?]*[a-zA-Z]//g' "$log" | tr -d '\r' >"$log.txt"
+echo "--- installed system's start (serial) ---"
+grep -a -i -E "cryptsetup|Reached target (multi-user|graphical)|plasmalogin|sddm|plasmashell|kwin|user .?mcos|Failed|denied" "$log.txt" | cut -c1-300 | head -n 120 || true
+if (( ! ok )); then
+    echo "--- its last 80 lines ---"
+    tail -n 80 "$log.txt" | cut -c1-300 || true
+fi
+(( ok )) && echo "install test passed: unlocked, booted, logged in, desktop running"
 (( ok ))

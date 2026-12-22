@@ -24,6 +24,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 LOG = "/tmp/mcos-install.log"
@@ -223,9 +224,10 @@ def copy_system(start, end):
         args += ["--exclude", e]
     args += [src + "/", TARGET + "/"]
     log("$ " + shlex.join(args))
-    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    # errors apart from the progress: rsync writes them in the middle of a progress line
+    err_file = tempfile.TemporaryFile()
+    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=err_file)
     buf, last = b"", -1
-    errors = []
     while True:
         chunk = p.stdout.read1(4096) if hasattr(p.stdout, "read1") else p.stdout.read(4096)
         if not chunk:
@@ -243,10 +245,13 @@ def copy_system(start, end):
                     last = int(pct)
                     say(pct, "Copying MC OS onto the drive")
             elif line.strip():
-                errors.append(line)
                 log(line)
-    if p.wait() not in (0, 24):  # 24: some files vanished while copying (fine)
-        raise Failed("Copying MC OS failed: " + " / ".join(errors[-3:]))
+    code = p.wait()
+    err_file.seek(0)
+    errors = err_file.read().decode(errors="replace").strip().splitlines()
+    log(f"rsync ended with code {code}" + "".join("\n" + e for e in errors[:100]))
+    if code not in (0, 24):  # 24: some files vanished while copying (fine)
+        raise Failed(f"Copying MC OS failed (code {code}): " + " / ".join(errors[:3]))
 
     # the EFI partition is FAT: plain copy, no owners/permissions/links
     efi_src = src + "/boot/efi"

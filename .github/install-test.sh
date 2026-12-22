@@ -60,7 +60,8 @@ t=0
 while kill -0 $qpid 2>/dev/null; do
     sleep 30; t=$((t + 30))
     if (( t % 60 == 0 )); then shot "$work/qmp1.sock" "install-$(printf %04d $t)s"; fi
-    if (( $(sudo grep -a -c "cage ended with code [^04]" "$out/install-serial.log" 2>/dev/null || echo 0) >= 20 )); then
+    fails=$(sudo grep -a -c "cage ended with code [^04]" "$out/install-serial.log" 2>/dev/null || true)
+    if (( ${fails:-0} >= 20 )); then
         echo "::error::MC OS Setup's screen (cage) keeps failing to start"
         sudo chown "$USER" "$out/install-serial.log" 2>/dev/null || true
         echo "--- MC OS Setup lines (first 120) ---"

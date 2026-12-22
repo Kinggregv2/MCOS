@@ -56,6 +56,7 @@
 		<package name="e2fsprogs"/>     <!-- /boot -->
 		<package name="btrfs-progs"/>
 		<package name="rsync"/>         <!-- copies MC OS onto the drive -->
+		<package name="openssl"/>       <!-- the password hash -->
 		<package name="efibootmgr"/>    <!-- puts MC OS in the computer's start-up list -->
 		<package name="parted"/>        <!-- partprobe -->
 

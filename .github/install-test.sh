@@ -30,7 +30,7 @@ chmod 644 "$work/vmlinuz" "$work/initrd"
 
 if [[ ${MCOS_CURRENT_SETUP:-} ]]; then
     # a second start-up image after the ISO's own: a dracut hook that puts the files in place
-    # (they have no SELinux labels, so SELinux only warns here; the full test has it on)
+    # (they get their SELinux labels, and SELinux is turned on, right before Setup starts)
     root=$(realpath "$(dirname "$0")/../root") extra=$work/extra
     hook='mount -o remount,rw "$NEWROOT" 2>/dev/null'
     for f in usr/bin/mcos-install usr/libexec/mcos-install-backend usr/libexec/mcos-installer-session \
@@ -38,6 +38,14 @@ if [[ ${MCOS_CURRENT_SETUP:-} ]]; then
         install -D -m 755 "$root/$f" "$extra/mcos-setup/$f"
         hook+=$'\n'"cp /mcos-setup/$f \"\$NEWROOT/$f\" && echo \"mcos: current $f\" >/dev/console"
     done
+    install -d "$extra/mcos-setup"
+    cat >"$extra/mcos-setup/test.conf" <<'EOF'
+[Service]
+ExecStartPre=+/usr/sbin/restorecon -v /usr/bin/mcos-install /usr/libexec/mcos-install-backend /usr/libexec/mcos-installer-session /usr/lib/systemd/system/mcos-installer.service
+ExecStartPre=+/usr/sbin/setenforce 1
+EOF
+    d=etc/systemd/system/mcos-installer.service.d
+    hook+=$'\n'"mkdir -p \"\$NEWROOT/$d\" && cp /mcos-setup/test.conf \"\$NEWROOT/$d/test.conf\""
     for d in usr/lib var/lib; do
         mkdir -p "$extra/$d/dracut/hooks/pre-pivot"
         printf '#!/bin/sh\n%s\n' "$hook" >"$extra/$d/dracut/hooks/pre-pivot/99-mcos-setup.sh"

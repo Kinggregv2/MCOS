@@ -51,6 +51,21 @@ jobs:
             echo "::warning::MC OS Launcher has no GitHub release with an .rpm yet: the Minecraft session opens Prism Launcher instead"
           fi
 
+      - name: Download ATLauncher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # MC OS Setup lets the player pick ATLauncher instead of the MC OS launcher
+          mkdir -p atlauncher
+          if gh release download -R ATLauncher/ATLauncher --pattern '*.jar' -D atlauncher --clobber; then
+            for f in atlauncher.png atlauncher.svg; do
+              curl -fsSL -o "atlauncher/$f" "https://raw.githubusercontent.com/ATLauncher/ATLauncher/master/packaging/aur/atlauncher/$f" || true
+            done
+            ls -l atlauncher
+          else
+            echo "::warning::Couldn't download ATLauncher: MC OS Setup only offers the MC OS launcher"
+          fi
+
       - name: Download MC OS Server
         env:
           GH_TOKEN: ${{ github.token }}
@@ -141,3 +156,17 @@ jobs:
           # keep the newest 10
           gh release list --limit 100 --json tagName -q '.[].tagName' | grep '^core-' | tail -n +11 |
             xargs -r -I{} gh release delete {} --yes --cleanup-tag
+
+      # Install MC OS with MC OS Setup onto an empty virtual drive, then start it from there
+      - name: Install test (MC OS Setup into QEMU, then start the installed system)
+        run: |
+          sudo apt-get install -y -qq xorriso >/dev/null
+          .github/install-test.sh out-build/*.iso install-test
+      - name: Upload install test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-test
+          path: install-test/
+          if-no-files-found: ignore
+          retention-days: 30

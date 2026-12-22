@@ -34,6 +34,16 @@ MC-OS changes:
   space). The Delete key still moves to the Trash, and Empty Trash works as before.
   Dolphin is rebuilt with a small patch for this; MC-OS Update installs it from the
   `core-*` release instead of Fedora's
+- MC OS Setup (`root/usr/bin/mcos-install`, `root/usr/libexec/mcos-install-backend`): the
+  USB stick starts straight into one full-screen setup, no desktop and no boot menu:
+  Welcome (language, keyboard, time zone guessed, "Change" to pick) > Wi-Fi > Minecraft
+  launcher (MC OS launcher or ATLauncher; only the picked one is installed) > one password >
+  "everything will be erased" warning > install > Restart. The whole drive is erased and
+  encrypted; the password unlocks it at start-up, then the desktop opens by itself (one
+  built-in account, no name to pick; root has the same password). Runs in the `cage` kiosk
+  compositor (`mcos-installer.service`). The workflow's install test installs into a QEMU
+  machine with it (`.github/install-test.sh`) and starts the result
+- Discord is preinstalled (RPM Fusion)
 - `version.json`: the Fedora version the newest MC-OS is based on. Raise it
   (for example to `46`) once MC-OS has been tested on the new Fedora; every
   MC-OS computer is then offered the upgrade through MC-OS Update.

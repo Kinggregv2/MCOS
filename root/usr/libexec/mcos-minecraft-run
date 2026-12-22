@@ -25,7 +25,8 @@ from PyQt6.QtWidgets import (QApplication, QLabel, QPushButton, QSizePolicy, QVB
                              QWidget)
 
 SETUP = "/usr/libexec/mcos-minecraft-setup"
-LAUNCHER = shutil.which("mcos-launcher")
+# the launcher picked in MC OS Setup: the MC OS launcher, or ATLauncher
+LAUNCHER = shutil.which("mcos-launcher") or shutil.which("atlauncher")
 SERVER_APP = shutil.which("mcos-server") or "/usr/bin/mcos-server"
 
 
@@ -127,7 +128,7 @@ class Screen(QWidget):
         self.menu()
 
     def menu(self):
-        self.label.setText("" if LAUNCHER else "The MC OS launcher is not installed yet.")
+        self.label.setText("" if LAUNCHER else "No Minecraft launcher is installed yet.")
         for b in self.buttons:
             b.show()
         self.showFullScreen()

@@ -85,33 +85,26 @@ if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
 fi
 
 #======================================
-# MC-OS: whole-drive encryption, on by default
+# MC-OS: the USB stick starts straight into MC OS Setup (root/usr/bin/mcos-install),
+# full screen, instead of a desktop. Setup encrypts the whole drive (always) and
+# turns this back into the normal login screen on the installed system.
 #--------------------------------------
+if [[ "$kiwi_profiles" == *"KDE-Desktop-Live"* ]]; then
+	# no login screen on the USB stick (Fedora 45 KDE uses Plasma Login; older ones SDDM)
+	# The USB stick starts as a "first boot" (machine-id uninitialized), when systemd
+	# applies the presets again and Fedora's would turn the login screen back on: a
+	# preset that sorts first, and masks to be sure. mcos-install-backend undoes both.
+	mkdir -p /etc/systemd/system-preset
+	printf 'enable mcos-installer.service\ndisable plasmalogin.service\ndisable sddm.service\n' \
+		>/etc/systemd/system-preset/00-mcos-live.preset
+	systemctl disable plasmalogin.service sddm.service 2>/dev/null || true
+	rm -f /etc/systemd/system/display-manager.service
+	systemctl mask plasmalogin.service sddm.service
+	systemctl enable mcos-installer.service
+	systemctl set-default graphical.target
+fi
+
 if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
-	# the installer's "Encrypt my data" box starts ticked; fail the build if
-	# the installer changed so much that this no longer finds its default
-	patched=$(python3 - <<'PYEOF'
-import glob, gzip, re
-pattern = re.compile(rb'(confirmPassphrase:\s*"",\s*encrypted:\s*)(?:!1|false)')
-patched = 0
-for path in glob.glob("/usr/share/cockpit/anaconda-webui/*.js") + glob.glob("/usr/share/cockpit/anaconda-webui/*.js.gz"):
-    packed = path.endswith(".gz")
-    data = gzip.decompress(open(path, "rb").read()) if packed else open(path, "rb").read()
-    data, n = pattern.subn(rb"\1!0", data)
-    if n:
-        open(path, "wb").write(gzip.compress(data, 9, mtime=0) if packed else data)
-        patched += n
-    elif not patched:
-        import sys
-        for m in list(re.finditer(rb"encrypted:", data))[:5]:
-            print(path, data[max(0, m.start() - 80):m.end() + 40], file=sys.stderr)
-print(patched)
-PYEOF
-)
-	if [[ "$kiwi_profiles" == *"Live"* ]] && [[ $patched == 0 ]]; then
-		echo "MC-OS: could not turn on encryption by default in the installer" >&2
-		exit 1
-	fi
 	# MC-OS Sandbox's file type for Arch packages
 	update-mime-database /usr/share/mime
 	# the start/unlock screen with the MC-OS look (art in its theme folder)

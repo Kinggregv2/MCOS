@@ -1,0 +1,572 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: puts MC OS on a computer's drive, from the USB stick it started from.
+# Run as root by MC OS Setup (/usr/bin/mcos-install), never by hand.
+#
+#   mcos-install-backend drives        prints the drives MC OS can go on, as JSON
+#   mcos-install-backend install       reads the choices as JSON on stdin and installs
+#
+# The whole drive is erased. It gets: an EFI partition, /boot, and the rest encrypted
+# (LUKS2) with btrfs inside (subvolumes root and home, like Fedora). The password
+# unlocks the drive and is also the password of the one account (logged in by itself
+# after the drive is unlocked) and of root.
+#
+# While installing it prints lines for Setup:
+#   PROGRESS <0-100> <what it's doing>
+#   ERROR <what went wrong>
+# Everything it runs is logged to /tmp/mcos-install.log (copied to the new system's
+# /var/log/mcos-install.log).
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+LOG = "/tmp/mcos-install.log"
+TARGET = "/mnt/mcos-target"
+USER = "mcos"
+USER_NAME = "MC OS"
+HOSTNAME = "mcos"
+MIN_SIZE = 24 * 1000**3  # bytes; the system itself takes about 12 GB
+
+
+class Failed(Exception):
+    pass
+
+
+def log(text):
+    with open(LOG, "a") as f:
+        f.write(text.rstrip("\n") + "\n")
+
+
+def say(percent, text):
+    print(f"PROGRESS {int(percent)} {text}", flush=True)
+    log(f"== {percent}% {text}")
+
+
+def run(*args, input=None, check=True, chroot=False):
+    """Run a command, logging it and its output. Returns its output."""
+    args = [str(a) for a in args]
+    if chroot:
+        args = ["chroot", TARGET] + args
+    log("$ " + shlex.join(args))
+    try:
+        p = subprocess.run(args, input=input, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=isinstance(input, str) or input is None)
+    except OSError as e:
+        log(f"could not run it: {e}")
+        if check:
+            raise Failed(f"'{args[0]}' is missing") from e
+        return ""
+    out = p.stdout if isinstance(p.stdout, str) else p.stdout.decode(errors="replace")
+    if out:
+        log(out)
+    if check and p.returncode != 0:
+        raise Failed(f"'{args[0] if not chroot else args[2]}' failed (code {p.returncode})")
+    return out
+
+
+def write(path, text, mode=0o644):
+    path = TARGET + path
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+    os.chmod(path, mode)
+
+
+# ---------------------------------------------------------------- drives
+
+def live_disk():
+    """The USB stick (or DVD) MC OS started from, so it's never offered."""
+    for mnt in ("/run/initramfs/live", "/run/initramfs/isoscan"):
+        src = subprocess.run(["findmnt", "-no", "SOURCE", mnt], capture_output=True,
+                             text=True).stdout.strip()
+        if src:
+            parent = subprocess.run(["lsblk", "-no", "PKNAME", src], capture_output=True,
+                                    text=True).stdout.strip().splitlines()
+            return "/dev/" + parent[0] if parent and parent[0] else src
+    return None
+
+
+def drives():
+    out = subprocess.run(["lsblk", "-J", "-b", "-d", "-o",
+                          "PATH,SIZE,TYPE,TRAN,RM,HOTPLUG,MODEL,VENDOR,RO"],
+                         capture_output=True, text=True).stdout
+    skip = live_disk()
+    found = []
+    for d in json.loads(out or '{"blockdevices": []}')["blockdevices"]:
+        if d["type"] != "disk" or d.get("ro") in (True, "1"):
+            continue
+        if re.match(r"/dev/(zram|loop|sr|fd|ram)", d["path"]) or d["path"] == skip:
+            continue
+        size = int(d["size"] or 0)
+        model = " ".join(x for x in ((d.get("vendor") or "").strip(),
+                                     (d.get("model") or "").strip())
+                         if x and not x.startswith("0x")) or "Drive"
+        usb = d.get("tran") == "usb" or d.get("rm") in (True, "1") or d.get("hotplug") in (True, "1")
+        found.append({"path": d["path"], "size": size, "model": model, "usb": usb,
+                      "big_enough": size >= MIN_SIZE})
+    # inside drives first, then the biggest
+    found.sort(key=lambda d: (d["usb"], -d["size"]))
+    return found
+
+
+# ---------------------------------------------------------------- install steps
+
+def partitions(disk):
+    out = run("lsblk", "-nrpo", "PATH,TYPE", disk)
+    return [line.split()[0] for line in out.splitlines() if line.endswith(" part")]
+
+
+def uuid(dev):
+    return run("blkid", "-s", "UUID", "-o", "value", dev).strip()
+
+
+def free_disk(disk):
+    """Unmount and close anything that is using the drive."""
+    out = run("lsblk", "-nrpo", "PATH,MOUNTPOINT,TYPE", disk, check=False)
+    for line in reversed(out.splitlines()):
+        parts = line.split(" ")
+        path, mnt, kind = parts[0], parts[1] if len(parts) > 1 else "", parts[-1]
+        if mnt == "[SWAP]":
+            run("swapoff", path, check=False)
+        elif mnt:
+            run("umount", "-R", "-l", mnt, check=False)
+        if kind == "crypt":
+            run("cryptsetup", "close", path, check=False)
+        elif kind == "lvm":
+            run("dmsetup", "remove", path, check=False)
+    run("vgchange", "-an", check=False)
+    run("mdadm", "--stop", "--scan", check=False)
+
+
+def make_partitions(disk, password):
+    free_disk(disk)
+    for part in partitions(disk):
+        run("wipefs", "-af", part, check=False)
+    run("wipefs", "-af", disk)
+    run("sgdisk", "--zap-all", disk)
+    run("sgdisk",
+        "-n1:0:+1G", "-t1:ef00", "-c1:EFI System",
+        "-n2:0:+2G", "-t2:8300", "-c2:MC OS boot",
+        "-n3:0:0", "-t3:8309", "-c3:MC OS",
+        disk)
+    run("partprobe", disk, check=False)
+    run("udevadm", "settle", check=False)
+    for _ in range(20):
+        parts = partitions(disk)
+        if len(parts) == 3 and all(os.path.exists(p) for p in parts):
+            break
+        time.sleep(0.5)
+    else:
+        raise Failed("The new partitions didn't show up")
+    esp, boot, main = parts
+
+    run("mkfs.vfat", "-F", "32", "-n", "EFI", esp)
+    run("mkfs.ext4", "-F", "-q", "-L", "boot", boot)
+    # the password goes to cryptsetup on stdin, exactly as typed
+    pw = password.encode()
+    run("cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode", "--key-file=-",
+        main, input=pw)
+    luks = uuid(main)
+    name = f"luks-{luks}"
+    run("cryptsetup", "open", "--key-file=-", main, name, input=pw)
+    mapped = f"/dev/mapper/{name}"
+    run("mkfs.btrfs", "-f", "-q", "-L", "fedora", mapped)
+    return esp, boot, main, mapped, luks
+
+
+def mount_all(esp, boot, mapped):
+    os.makedirs(TARGET, exist_ok=True)
+    run("mount", mapped, TARGET)
+    run("btrfs", "subvolume", "create", f"{TARGET}/root")
+    run("btrfs", "subvolume", "create", f"{TARGET}/home")
+    run("umount", TARGET)
+    run("mount", "-o", "subvol=root,compress=zstd:1", mapped, TARGET)
+    os.makedirs(f"{TARGET}/home", exist_ok=True)
+    run("mount", "-o", "subvol=home,compress=zstd:1", mapped, f"{TARGET}/home")
+    os.makedirs(f"{TARGET}/boot", exist_ok=True)
+    run("mount", boot, f"{TARGET}/boot")
+    os.makedirs(f"{TARGET}/boot/efi", exist_ok=True)
+    run("mount", "-o", "umask=0077,shortname=winnt", esp, f"{TARGET}/boot/efi")
+
+
+def live_root():
+    """The untouched MC OS system on the USB stick (under the live session's changes)."""
+    if os.environ.get("MCOS_INSTALL_SOURCE"):  # tests only
+        return os.environ["MCOS_INSTALL_SOURCE"]
+    if os.path.isdir("/run/rootfsbase/usr"):
+        return "/run/rootfsbase"
+    opts = subprocess.run(["findmnt", "-no", "OPTIONS", "/"], capture_output=True,
+                          text=True).stdout
+    m = re.search(r"lowerdir=([^,]+)", opts)
+    if m:
+        lower = m.group(1).split(":")[-1]
+        if os.path.isdir(lower + "/usr"):
+            return lower
+    raise Failed("Couldn't find MC OS on the USB stick")
+
+
+def copy_system(start, end):
+    src = live_root()
+    excludes = ["/dev/*", "/proc/*", "/sys/*", "/run/*", "/tmp/*", "/mnt/*", "/media/*",
+                "/boot/efi", "/var/tmp/*", "/var/cache/dnf/*", "/var/log/journal/*",
+                "/home/*", "/root/*"]
+    args = ["rsync", "-aAXHx", "--numeric-ids", "--info=progress2", "--no-inc-recursive"]
+    for e in excludes:
+        args += ["--exclude", e]
+    args += [src + "/", TARGET + "/"]
+    log("$ " + shlex.join(args))
+    # errors apart from the progress: rsync writes them in the middle of a progress line
+    err_file = tempfile.TemporaryFile()
+    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=err_file)
+    buf, last = b"", -1
+    while True:
+        chunk = p.stdout.read1(4096) if hasattr(p.stdout, "read1") else p.stdout.read(4096)
+        if not chunk:
+            break
+        buf += chunk
+        while True:
+            cut = min([i for i in (buf.find(b"\r"), buf.find(b"\n")) if i >= 0], default=-1)
+            if cut < 0:
+                break
+            line, buf = buf[:cut].decode(errors="replace"), buf[cut + 1:]
+            m = re.search(r"\s(\d{1,3})%\s", line)
+            if m:
+                pct = start + (end - start) * int(m.group(1)) / 100
+                if int(pct) != last:
+                    last = int(pct)
+                    say(pct, "Copying MC OS onto the drive")
+            elif line.strip():
+                log(line)
+    code = p.wait()
+    err_file.seek(0)
+    errors = err_file.read().decode(errors="replace").strip().splitlines()
+    log(f"rsync ended with code {code}" + "".join("\n" + e for e in errors[:100]))
+    if code not in (0, 24):  # 24: some files vanished while copying (fine)
+        raise Failed(f"Copying MC OS failed (code {code}): " + " / ".join(errors[:3]))
+
+    # the EFI partition is FAT: plain copy, no owners/permissions/links
+    efi_src = src + "/boot/efi"
+    if os.path.isdir(efi_src + "/EFI"):
+        run("cp", "-r", "--no-preserve=all", efi_src + "/EFI", TARGET + "/boot/efi/")
+    shim = TARGET + "/boot/efi/EFI/fedora/shimx64.efi"
+    if not os.path.exists(shim):
+        # the boot files on the USB stick itself (same signed shim + grub)
+        usb = "/run/initramfs/live/EFI/BOOT"
+        if not os.path.isdir(usb):
+            raise Failed("The start-up files (shim, GRUB) weren't found")
+        os.makedirs(TARGET + "/boot/efi/EFI/fedora", exist_ok=True)
+        os.makedirs(TARGET + "/boot/efi/EFI/BOOT", exist_ok=True)
+        for f in os.listdir(usb):
+            low = f.lower()
+            if low == "bootx64.efi":
+                shutil.copy(f"{usb}/{f}", shim)
+                shutil.copy(f"{usb}/{f}", TARGET + "/boot/efi/EFI/BOOT/BOOTX64.EFI")
+            elif low.endswith(".efi"):
+                shutil.copy(f"{usb}/{f}", TARGET + "/boot/efi/EFI/fedora/" + low)
+                shutil.copy(f"{usb}/{f}", TARGET + "/boot/efi/EFI/BOOT/" + low)
+
+
+def bind_mounts():
+    for d in ("dev", "dev/pts", "proc", "sys", "run"):
+        os.makedirs(f"{TARGET}/{d}", exist_ok=True)
+        run("mount", "--bind", f"/{d}", f"{TARGET}/{d}")
+    if os.path.isdir("/sys/firmware/efi/efivars"):
+        run("mount", "--bind", "/sys/firmware/efi/efivars",
+            f"{TARGET}/sys/firmware/efi/efivars", check=False)
+
+
+def console_keymap(layout, variant):
+    """The text-console keymap (unlock screen) that matches a keyboard layout."""
+    best = None
+    try:
+        with open("/usr/share/systemd/kbd-model-map") as f:
+            for line in f:
+                if line.startswith("#") or not line.strip():
+                    continue
+                cols = line.split()
+                if len(cols) < 4 or cols[1] != layout:
+                    continue
+                v = "" if cols[3] == "-" else cols[3]
+                if v == variant:
+                    return cols[0]
+                if best is None and v == "":
+                    best = cols[0]
+    except OSError:
+        pass
+    return best or ("us" if layout == "us" else layout)
+
+
+def configure(cfg, esp, boot, main, mapped, luks):
+    root_uuid = uuid(mapped)
+    boot_uuid = uuid(boot)
+    esp_uuid = uuid(esp)
+    name = f"luks-{luks}"
+    layout = cfg.get("keyboard", "us")
+    variant = cfg.get("keyboard_variant", "")
+    keymap = console_keymap(layout, variant)
+    lang = cfg.get("language", "en_US.UTF-8")
+    tz = cfg.get("timezone", "UTC")
+
+    write("/etc/fstab",
+          "# MC OS (made by MC OS Setup)\n"
+          f"UUID={root_uuid} / btrfs subvol=root,compress=zstd:1 0 0\n"
+          f"UUID={root_uuid} /home btrfs subvol=home,compress=zstd:1 0 0\n"
+          f"UUID={boot_uuid} /boot ext4 defaults 1 2\n"
+          f"UUID={esp_uuid} /boot/efi vfat umask=0077,shortname=winnt 0 2\n")
+    write("/etc/crypttab", f"{name} UUID={luks} none discard\n", 0o600)
+    write("/etc/hostname", HOSTNAME + "\n")
+    write("/etc/locale.conf", f"LANG={lang}\n")
+    write("/etc/vconsole.conf", f"KEYMAP={keymap}\nFONT=eurlatgr\n")
+    write("/etc/X11/xorg.conf.d/00-keyboard.conf",
+          'Section "InputClass"\n'
+          '        Identifier "system-keyboard"\n'
+          '        MatchIsKeyboard "on"\n'
+          f'        Option "XkbLayout" "{layout}"\n'
+          + (f'        Option "XkbVariant" "{variant}"\n' if variant else "")
+          + 'EndSection\n')
+    # KDE's keyboard setting (Plasma reads this before the account has its own)
+    write("/etc/xdg/kxkbrc",
+          "[Layout]\nUse=true\n"
+          f"LayoutList={layout}\nVariantList={variant}\n")
+    zone = f"/usr/share/zoneinfo/{tz}"
+    if not os.path.exists(TARGET + zone):
+        zone = "/usr/share/zoneinfo/UTC"
+    if os.path.lexists(TARGET + "/etc/localtime"):
+        os.remove(TARGET + "/etc/localtime")
+    os.symlink("../" + zone.lstrip("/"), TARGET + "/etc/localtime")
+
+    # a new machine id (the USB stick's image has none)
+    if os.path.exists(TARGET + "/etc/machine-id"):
+        os.remove(TARGET + "/etc/machine-id")
+    run("systemd-machine-id-setup", f"--root={TARGET}")
+    machine_id = open(TARGET + "/etc/machine-id").read().strip()
+
+    cmdline = (f"root=UUID={root_uuid} ro rootflags=subvol=root rd.luks.uuid={name} "
+               f"vconsole.keymap={keymap} rhgb quiet")
+    if cfg.get("test"):
+        # CI's install test reads how the installed system starts on the serial port
+        cmdline += " console=tty0 console=ttyS0,115200 systemd.show_status=1"
+        cmdline += " systemd.journald.forward_to_console=1"
+    write("/etc/kernel/cmdline", cmdline + "\n")
+
+    # --- the account: no name to pick; one password for the drive, the account and root
+    pw = cfg["password"]
+    run("useradd", "-m", "-G", "wheel", "-c", USER_NAME, USER, chroot=True)
+    # set as a hash: chpasswd goes through PAM's password-quality check, which would refuse
+    # simple passwords (or ones containing "mcos"); the person picked theirs, so take it
+    log("$ openssl passwd -6 -stdin  (not logged)")
+    hashed = subprocess.run(["openssl", "passwd", "-6", "-stdin"], input=pw + "\n",
+                            capture_output=True, text=True).stdout.strip()
+    if not hashed.startswith("$6$"):
+        raise Failed("The password couldn't be set")
+    for account in (USER, "root"):
+        log(f"$ chroot {TARGET} usermod -p <hash> {account}")
+        if subprocess.run(["chroot", TARGET, "usermod", "-p", hashed, account],
+                          capture_output=True).returncode != 0:
+            raise Failed("The password couldn't be set")
+    run("passwd", "-u", "root", chroot=True, check=False)
+    # the drive's unlock screen is the login: straight to the desktop after it
+    # (Plasma Login on Fedora 45 KDE, SDDM before it)
+    autologin = ("# MC-OS: the drive is encrypted, its unlock screen is the login\n"
+                 f"[Autologin]\nUser={USER}\nSession=plasma\n")
+    write("/etc/plasmalogin.conf.d/50-mcos-autologin.conf", autologin)
+    write("/etc/sddm.conf.d/50-mcos-autologin.conf", autologin)
+
+    # --- the Minecraft launcher they picked; the other one goes
+    other = "mcos-launcher" if cfg.get("launcher") == "atlauncher" else "atlauncher"
+    if run("rpm", "-q", other, chroot=True, check=False).strip().startswith(other):
+        run("rpm", "-e", "--nodeps", other, chroot=True)
+    write("/etc/mcos/launcher", ("atlauncher" if cfg.get("launcher") == "atlauncher"
+                                 else "mcos-launcher") + "\n")
+
+    # --- Wi-Fi they joined during setup
+    nm = "/etc/NetworkManager/system-connections"
+    if os.path.isdir(nm):
+        os.makedirs(TARGET + nm, exist_ok=True)
+        for f in os.listdir(nm):
+            shutil.copy2(f"{nm}/{f}", f"{TARGET}{nm}/{f}")
+            os.chmod(f"{TARGET}{nm}/{f}", 0o600)
+
+    # --- services: the normal login screen instead of Setup; no live-USB leftovers
+    for unit in ("mcos-installer.service", "livesys.service", "livesys-late.service",
+                 "plasma-setup.service"):
+        run("systemctl", f"--root={TARGET}", "disable", unit, check=False)
+    # the USB stick's "no login screen" preset and masks (config.sh)
+    if os.path.exists(TARGET + "/etc/systemd/system-preset/00-mcos-live.preset"):
+        os.remove(TARGET + "/etc/systemd/system-preset/00-mcos-live.preset")
+    for unit in ("plasmalogin.service", "sddm.service"):
+        run("systemctl", f"--root={TARGET}", "unmask", unit, check=False)
+    units = TARGET + "/usr/lib/systemd/system/"
+    login = "plasmalogin.service" if os.path.exists(units + "plasmalogin.service") else "sddm.service"
+    run("systemctl", f"--root={TARGET}", "enable", "--force", login)
+    run("systemctl", f"--root={TARGET}", "set-default", "graphical.target")
+    for f in ("/etc/sysconfig/livesys", "/etc/sddm.conf.d/zz-live-sddm.conf",
+              "/etc/sddm.conf.d/50-mcos-installer.conf"):
+        if os.path.lexists(TARGET + f):
+            os.remove(TARGET + f)
+    return cmdline, machine_id, boot_uuid
+
+
+def make_bootable(disk, cmdline, machine_id, boot_uuid):
+    kernels = sorted(os.listdir(TARGET + "/lib/modules"),
+                     key=lambda v: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", v)])
+    kernels = [k for k in kernels if os.path.exists(f"{TARGET}/lib/modules/{k}/vmlinuz")]
+    if not kernels:
+        raise Failed("No kernel found in MC OS")
+    for f in os.listdir(TARGET + "/boot"):
+        # the USB stick's own start-up files, if any came along
+        if f.startswith(("initramfs-", "vmlinuz-", "initrd")) or f in ("loader",):
+            path = f"{TARGET}/boot/{f}"
+            shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+    os.makedirs(f"{TARGET}/boot/loader/entries", exist_ok=True)
+    for i, ver in enumerate(reversed(kernels)):
+        shutil.copy2(f"{TARGET}/lib/modules/{ver}/vmlinuz", f"{TARGET}/boot/vmlinuz-{ver}")
+        hmac = f"{TARGET}/lib/modules/{ver}/.vmlinuz.hmac"
+        if os.path.exists(hmac):
+            shutil.copy2(hmac, f"{TARGET}/boot/.vmlinuz-{ver}.hmac")
+        say(86, "Getting MC OS ready to start")
+        # generic start-up image: works on any hardware; it unlocks the drive by its UUID
+        run("dracut", "--force", "--no-hostonly", "--kver", ver,
+            "--omit", "dmsquash-live dmsquash-live-autooverlay kiwi-live kiwi-dump kiwi-repart",
+            "--add", "crypt plymouth",
+            f"/boot/initramfs-{ver}.img", chroot=True)
+        with open(f"{TARGET}/boot/loader/entries/{machine_id}-{ver}.conf", "w") as f:
+            f.write(f"title MC OS ({ver})\nversion {ver}\nlinux /vmlinuz-{ver}\n"
+                    f"initrd /initramfs-{ver}.img\noptions {cmdline}\n"
+                    "grub_users $grub_users\ngrub_arg --unrestricted\ngrub_class fedora\n")
+        break  # only the newest kernel
+
+    say(92, "Setting up start-up")
+    default_grub = TARGET + "/etc/default/grub"
+    keep = []
+    if os.path.exists(default_grub):
+        keep = [l for l in open(default_grub).read().splitlines()
+                if not l.startswith(("GRUB_CMDLINE_LINUX=", "GRUB_TIMEOUT=",
+                                     "GRUB_ENABLE_BLSCFG=", "GRUB_DISTRIBUTOR="))]
+    keep += [f'GRUB_CMDLINE_LINUX="{cmdline.split(" ", 1)[1].replace("ro ", "", 1)}"',
+             "GRUB_TIMEOUT=3", 'GRUB_DISTRIBUTOR="MC OS"', "GRUB_ENABLE_BLSCFG=true"]
+    write("/etc/default/grub", "\n".join(keep) + "\n")
+    os.makedirs(TARGET + "/boot/grub2", exist_ok=True)
+    stub = (f"search --no-floppy --fs-uuid --set=dev {boot_uuid}\n"
+            "set prefix=($dev)/grub2\nexport $prefix\nconfigfile $prefix/grub.cfg\n")
+    for d in ("fedora", "BOOT"):
+        if os.path.isdir(f"{TARGET}/boot/efi/EFI/{d}"):
+            with open(f"{TARGET}/boot/efi/EFI/{d}/grub.cfg", "w") as f:
+                f.write(stub)
+    try:
+        run("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg", chroot=True)
+    except Failed:
+        # the menu is only the list in /boot/loader/entries: GRUB reads it itself
+        with open(TARGET + "/boot/grub2/grub.cfg", "w") as f:
+            f.write("load_env\nset default=\"${saved_entry}\"\nset timeout=3\n"
+                    "set timeout_style=hidden\ninsmod blscfg\nblscfg\n")
+    run("grub2-editenv", "/boot/grub2/grubenv", "create", chroot=True, check=False)
+    run("grub2-editenv", "/boot/grub2/grubenv", "set", "menu_auto_hide=1",
+        f"saved_entry={machine_id}-{kernels[-1]}", chroot=True, check=False)
+
+    # the computer's start-up list: "MC OS" first
+    if os.path.isdir("/sys/firmware/efi"):
+        out = run("efibootmgr", check=False)
+        for m in re.finditer(r"^Boot([0-9A-F]{4})\*? MC OS\s*$", out, re.M):
+            run("efibootmgr", "-b", m.group(1), "-B", check=False)
+        run("efibootmgr", "-c", "-d", disk, "-p", "1", "-L", "MC OS",
+            "-l", r"\EFI\fedora\shimx64.efi", check=False)
+
+
+def label_files():
+    """SELinux labels for everything, so the first start doesn't need a relabel."""
+    contexts = TARGET + "/etc/selinux/targeted/contexts/files/file_contexts"
+    if not os.path.exists(contexts):
+        return
+    try:
+        run("setfiles", "-F", "-e", TARGET + "/proc", "-e", TARGET + "/sys", "-e",
+            TARGET + "/dev", "-e", TARGET + "/run", "-r", TARGET, contexts, TARGET)
+    except Failed:
+        open(TARGET + "/.autorelabel", "w").close()
+
+
+def unmount_all():
+    run("sync", check=False)
+    run("umount", "-R", TARGET, check=False)
+    out = run("dmsetup", "ls", "--target", "crypt", check=False)
+    for line in out.splitlines():
+        name = line.split()[0] if line.split() else ""
+        if name.startswith("luks-"):
+            run("cryptsetup", "close", name, check=False)
+
+
+def selinux_enforcing(on=None):
+    """Whether SELinux blocks things; on=True/False changes that."""
+    path = "/sys/fs/selinux/enforce"
+    if not os.path.exists(path):
+        return False
+    if on is not None:
+        run("setenforce", "1" if on else "0", check=False)
+    with open(path) as f:
+        return f.read().strip() == "1"
+
+
+def install(cfg):
+    disk = cfg["disk"]
+    if not any(d["path"] == disk for d in drives()) and disk != os.environ.get("MCOS_INSTALL_TEST_DISK"):
+        raise Failed("That drive can't be used")
+    if not cfg.get("password") or "\n" in cfg["password"] or "\0" in cfg["password"]:
+        raise Failed("That password can't be used")
+    say(1, "Erasing the drive")
+    unmount_all()
+    esp, boot, main, mapped, luks = make_partitions(disk, cfg["password"])
+    mount_all(esp, boot, mapped)
+    say(5, "Copying MC OS onto the drive")
+    copy_system(5, 75)
+    bind_mounts()
+    say(76, "Setting up MC OS")
+    cmdline, machine_id, boot_uuid = configure(cfg, esp, boot, main, mapped, luks)
+    make_bootable(disk, cmdline, machine_id, boot_uuid)
+    say(95, "Finishing")
+    label_files()
+    try:
+        shutil.copy(LOG, TARGET + "/var/log/mcos-install.log")
+        os.chmod(TARGET + "/var/log/mcos-install.log", 0o600)
+    except OSError:
+        pass
+    unmount_all()
+    say(100, "Done")
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ("drives", "install"):
+        sys.exit("usage: mcos-install-backend drives | install < choices.json")
+    if sys.argv[1] == "drives":
+        print(json.dumps(drives()))
+        return
+    if os.geteuid() != 0:
+        sys.exit("Run as root.")
+    cfg = json.load(sys.stdin)
+    log("MC OS install started " + time.strftime("%Y-%m-%d %H:%M:%S"))
+    log(json.dumps({k: v for k, v in cfg.items() if k != "password"}))
+    # SELinux would stop the new system's own tools (chpasswd) from changing files that have no
+    # labels yet; Fedora's installer also has it only warn while it installs
+    enforcing = selinux_enforcing()
+    if enforcing:
+        selinux_enforcing(False)
+    try:
+        install(cfg)
+    except Exception as e:  # noqa: BLE001 - every failure must reach Setup's screen
+        log(f"FAILED: {e!r}")
+        print(f"ERROR {e}", flush=True)
+        unmount_all()
+        sys.exit(1)
+    finally:
+        if enforcing:
+            selinux_enforcing(True)
+
+
+if __name__ == "__main__":
+    main()

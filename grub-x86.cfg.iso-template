@@ -1,6 +1,6 @@
 # Inspired by the config used for lorax-built live media
 
-set default="1"
+set default="0"
 
 if [ "$$grub_platform" == "efi" ]; then
 	function load_video {

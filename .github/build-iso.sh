@@ -23,8 +23,6 @@ rebuild_with_patch() {
     cp "$top"/RPMS/*/*.rpm mcos-repo/
     rm -f mcos-repo/*-debuginfo-*.rpm mcos-repo/*-debugsource-*.rpm
 }
-# plasma-setup: one password for the encrypted drive and the account
-rebuild_with_patch plasma-setup mcos-encryption.patch
 # Dolphin: "Delete" (Shift+Delete, right-click > Delete) erases files for good
 # through /usr/bin/mcos-secure-delete; also published for MC-OS Update (packages/dolphin/)
 rebuild_with_patch dolphin mcos-secure-delete.patch
@@ -52,6 +50,8 @@ fi
 if compgen -G 'mcos-repo/mc-share-*.rpm' >/dev/null; then
     sed -i 's|^\(\s*\)<!-- MCSHARE:.*-->$|\1<package name="mc-share"/>  <!-- MC Share: torrents + Backup buddies -->|' teams/mcos.xml
 fi
+# ATLauncher, the other launcher MC OS Setup offers
+.github/build-atlauncher.sh
 createrepo_c mcos-repo
 # Prism Launcher's Copr key, which kiwi checks its packages against (teams/mcos.xml)
 curl -fsSL -o /tmp/prismlauncher-copr.gpg \

@@ -1,0 +1,971 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC OS Setup: the full-screen setup the MC OS USB stick starts into (no desktop).
+#
+# Welcome -> Internet -> Minecraft launcher -> Password -> Erase warning -> Installing -> Done
+#
+# Language, keyboard and time zone are guessed (time zone from the internet) and can be
+# changed from the welcome page. It runs as root inside the "cage" kiosk compositor
+# (/usr/libexec/mcos-installer-session, started by mcos-installer.service). Changing the
+# keyboard restarts it with that layout (exit code 42), so the password is typed with the
+# same layout the drive's unlock screen will use.
+#
+# The installing itself is /usr/libexec/mcos-install-backend.
+#
+# Kernel option mcos.autoinstall (CI's install test): goes through every page by itself
+# with the password "mcos-test", then powers off.
+#   mcos-install --screenshots DIR    saves a picture of every page (no installing)
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+import zoneinfo
+
+from PyQt6.QtCore import QProcess, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QFont, QIcon, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QProgressBar, QPushButton,
+    QRadioButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+BACKEND = "/usr/libexec/mcos-install-backend"
+STATE_DIR = "/run/mcos-install"
+STATE = STATE_DIR + "/state.json"
+LOGO = "/usr/share/mcos/wide-logo.png"
+RESTART_FOR_KEYBOARD = 42
+
+# language, its name, the keyboard it usually comes with (non-Latin ones: US, so the
+# password can be typed at the unlock screen)
+LANGUAGES = [
+    ("en_US.UTF-8", "English (US)", "us"),
+    ("en_GB.UTF-8", "English (UK)", "gb"),
+    ("de_DE.UTF-8", "Deutsch", "de"),
+    ("fr_FR.UTF-8", "Français", "fr"),
+    ("es_ES.UTF-8", "Español", "es"),
+    ("it_IT.UTF-8", "Italiano", "it"),
+    ("nl_NL.UTF-8", "Nederlands", "us"),
+    ("pl_PL.UTF-8", "Polski", "pl"),
+    ("pt_BR.UTF-8", "Português (Brasil)", "br"),
+    ("pt_PT.UTF-8", "Português", "pt"),
+    ("sv_SE.UTF-8", "Svenska", "se"),
+    ("da_DK.UTF-8", "Dansk", "dk"),
+    ("nb_NO.UTF-8", "Norsk", "no"),
+    ("fi_FI.UTF-8", "Suomi", "fi"),
+    ("cs_CZ.UTF-8", "Čeština", "cz"),
+    ("hu_HU.UTF-8", "Magyar", "hu"),
+    ("ro_RO.UTF-8", "Română", "ro"),
+    ("tr_TR.UTF-8", "Türkçe", "tr"),
+    ("ru_RU.UTF-8", "Русский", "us"),
+    ("uk_UA.UTF-8", "Українська", "us"),
+    ("ja_JP.UTF-8", "日本語", "us"),
+    ("ko_KR.UTF-8", "한국어", "us"),
+    ("zh_CN.UTF-8", "中文 (简体)", "us"),
+]
+
+
+def autoinstall():
+    try:
+        return "mcos.autoinstall" in open("/proc/cmdline").read().split()
+    except OSError:
+        return False
+
+
+def keyboard_layouts():
+    """(code, name) of every keyboard layout, from XKB's list."""
+    layouts, section = [], None
+    try:
+        with open("/usr/share/X11/xkb/rules/evdev.lst") as f:
+            for line in f:
+                line = line.rstrip()
+                if line.startswith("!"):
+                    section = line[1:].strip()
+                elif section == "layout" and line.strip():
+                    code, _, name = line.strip().partition(" ")
+                    layouts.append((code, name.strip()))
+    except OSError:
+        pass
+    if not layouts:
+        layouts = [("us", "English (US)"), ("gb", "English (UK)"), ("de", "German"),
+                   ("fr", "French"), ("es", "Spanish")]
+    return sorted(layouts, key=lambda l: l[1].lower())
+
+
+def time_zones():
+    zones = [z for z in zoneinfo.available_timezones()
+             if "/" in z and not z.startswith(("Etc/", "SystemV/", "US/", "posix/", "right/"))]
+    return sorted(zones) + ["UTC"]
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(STATE, "w") as f:
+        json.dump(state, f)
+    with open(STATE_DIR + "/keyboard", "w") as f:
+        f.write(state.get("keyboard", "us") + "\n")
+
+
+# ---------------------------------------------------------------- background work
+
+class Worker(QThread):
+    done = pyqtSignal(object)
+
+    def __init__(self, fn, *args):
+        super().__init__()
+        self.fn, self.args = fn, args
+
+    def run(self):
+        try:
+            self.done.emit(self.fn(*self.args))
+        except Exception as e:  # noqa: BLE001
+            self.done.emit(e)
+
+
+def nmcli(*args, timeout=40):
+    return subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def online():
+    r = nmcli("-t", "networking", "connectivity", "check", timeout=15)
+    return r.stdout.strip() == "full"
+
+
+def wifi_list():
+    r = nmcli("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+              "--rescan", "yes")
+    seen, nets = set(), []
+    for line in r.stdout.splitlines():
+        # -t separates with ':' and escapes ':' in names as '\:'
+        parts, cur, esc = [], "", False
+        for ch in line:
+            if esc:
+                cur += ch
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == ":":
+                parts.append(cur)
+                cur = ""
+            else:
+                cur += ch
+        parts.append(cur)
+        if len(parts) < 4 or not parts[1] or parts[1] in seen:
+            continue
+        seen.add(parts[1])
+        nets.append({"ssid": parts[1], "signal": int(parts[2] or 0),
+                     "secure": parts[3] not in ("", "--"), "connected": parts[0] == "*"})
+    return sorted(nets, key=lambda n: (not n["connected"], -n["signal"]))
+
+
+def wifi_connect(ssid, password):
+    args = ["device", "wifi", "connect", ssid]
+    if password:
+        args += ["password", password]
+    r = nmcli(*args, timeout=60)
+    if r.returncode != 0:
+        return r.stderr.strip() or "Couldn't connect"
+    return None
+
+
+def guess_time_zone():
+    with urllib.request.urlopen("https://geoip.fedoraproject.org/city", timeout=6) as r:
+        return json.load(r).get("time_zone")
+
+
+def drives():
+    out = subprocess.run([BACKEND, "drives"], capture_output=True, text=True).stdout
+    return json.loads(out or "[]")
+
+
+def size_text(n):
+    gb = n / 1000**3
+    return f"{gb / 1000:.1f} TB" if gb >= 1000 else f"{gb:.0f} GB"
+
+
+# ---------------------------------------------------------------- look
+
+def title(text):
+    label = QLabel(text)
+    font = label.font()
+    font.setPointSizeF(font.pointSizeF() * 2.2)
+    font.setWeight(QFont.Weight.DemiBold)
+    label.setFont(font)
+    label.setWordWrap(True)
+    return label
+
+
+def text(t, scale=1.25):
+    label = QLabel(t)
+    font = label.font()
+    font.setPointSizeF(font.pointSizeF() * scale)
+    label.setFont(font)
+    label.setWordWrap(True)
+    label.setTextFormat(Qt.TextFormat.RichText)
+    return label
+
+
+def big_button(t, primary=False, danger=False):
+    b = QPushButton(t)
+    font = b.font()
+    font.setPointSizeF(font.pointSizeF() * 1.3)
+    b.setFont(font)
+    b.setMinimumHeight(52)
+    b.setMinimumWidth(180)
+    if primary:
+        b.setDefault(True)
+    if danger:
+        b.setStyleSheet("QPushButton { background: #c0392b; color: white; border-radius: 4px;"
+                        " padding: 0 24px; } QPushButton:disabled { background: #8a8a8a; }")
+    return b
+
+
+class Page(QWidget):
+    """A page: a centred column with the content, and the buttons at the bottom."""
+
+    def __init__(self):
+        super().__init__()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(48, 40, 48, 40)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.column = QWidget()
+        self.column.setMaximumWidth(760)
+        self.column.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.body = QVBoxLayout(self.column)
+        self.body.setSpacing(18)
+        row.addWidget(self.column, 3)
+        row.addStretch(1)
+        outer.addLayout(row, 1)
+        self.buttons = QHBoxLayout()
+        outer.addLayout(self.buttons)
+
+    def shown(self):
+        pass
+
+
+# ---------------------------------------------------------------- pages
+
+class Welcome(Page):
+    def __init__(self, setup):
+        super().__init__()
+        self.setup = setup
+        self.body.addStretch(1)
+        logo = QLabel()
+        pix = QPixmap(LOGO)
+        if not pix.isNull():
+            logo.setPixmap(pix.scaledToWidth(min(520, pix.width()),
+                                             Qt.TransformationMode.SmoothTransformation))
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.body.addWidget(logo)
+        t = title("Welcome to MC OS")
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.body.addWidget(t)
+        sub = text("Let's put MC OS on this computer. It takes about 10 minutes.")
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.body.addWidget(sub)
+        self.body.addSpacing(20)
+        self.region = text("", 1.05)
+        self.region.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.region.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.region.linkActivated.connect(lambda _: setup.go(setup.region_page))
+        self.body.addWidget(self.region)
+        self.body.addStretch(2)
+
+        off = big_button("Turn off")
+        off.clicked.connect(lambda: subprocess.run(["systemctl", "poweroff"]))
+        self.buttons.addWidget(off)
+        self.buttons.addStretch(1)
+        start = big_button("Start", primary=True)
+        start.clicked.connect(setup.next)
+        self.buttons.addWidget(start)
+        self.start = start
+
+    def shown(self):
+        s = self.setup.state
+        lang = next((n for c, n, _ in LANGUAGES if c == s["language"]), s["language"])
+        kb = dict(self.setup.layouts).get(s["keyboard"], s["keyboard"])
+        tz = s.get("timezone") or "UTC"
+        self.region.setText(f"Language: <b>{lang}</b> &nbsp;·&nbsp; Keyboard: <b>{kb}</b>"
+                            f" &nbsp;·&nbsp; Time zone: <b>{tz.replace('_', ' ')}</b>"
+                            f" &nbsp;&nbsp;<a href='change'>Change</a>")
+        self.start.setFocus()
+
+
+class Region(Page):
+    def __init__(self, setup):
+        super().__init__()
+        self.setup = setup
+        self.body.addStretch(1)
+        self.body.addWidget(title("Language, keyboard and time"))
+        grid = QGridLayout()
+        grid.setVerticalSpacing(14)
+        self.lang = QComboBox()
+        for code, name, _ in LANGUAGES:
+            self.lang.addItem(name, code)
+        self.kb = QComboBox()
+        for code, name in setup.layouts:
+            self.kb.addItem(name, code)
+        self.tz = QComboBox()
+        self.tz.addItems([z.replace("_", " ") for z in setup.zones])
+        self.tz.setEditable(True)
+        self.tz.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        for row, (label, box) in enumerate((("Language", self.lang), ("Keyboard", self.kb),
+                                            ("Time zone", self.tz))):
+            grid.addWidget(text(label), row, 0)
+            box.setMinimumHeight(44)
+            f = box.font()
+            f.setPointSizeF(f.pointSizeF() * 1.2)
+            box.setFont(f)
+            grid.addWidget(box, row, 1)
+        self.body.addLayout(grid)
+        self.try_it = QLineEdit()
+        self.try_it.setPlaceholderText("Type here to try the keyboard")
+        self.try_it.setMinimumHeight(44)
+        self.body.addWidget(self.try_it)
+        self.note = text("", 1.0)
+        self.body.addWidget(self.note)
+        self.body.addStretch(2)
+        self.lang.currentIndexChanged.connect(self.language_changed)
+        self.kb.currentIndexChanged.connect(self.keyboard_changed)
+
+        self.buttons.addStretch(1)
+        done = big_button("Done", primary=True)
+        done.clicked.connect(self.finish)
+        self.buttons.addWidget(done)
+
+    def shown(self):
+        s = self.setup.state
+        self.lang.blockSignals(True)
+        self.kb.blockSignals(True)
+        self.lang.setCurrentIndex(max(0, self.lang.findData(s["language"])))
+        self.kb.setCurrentIndex(max(0, self.kb.findData(s["keyboard"])))
+        self.lang.blockSignals(False)
+        self.kb.blockSignals(False)
+        tz = (s.get("timezone") or "UTC").replace("_", " ")
+        self.tz.setCurrentIndex(max(0, self.tz.findText(tz)))
+        self.note.setText("")
+
+    def language_changed(self):
+        code = self.lang.currentData()
+        kb = next((k for c, _, k in LANGUAGES if c == code), None)
+        if kb and self.kb.findData(kb) >= 0:
+            self.kb.setCurrentIndex(self.kb.findData(kb))
+
+    def keyboard_changed(self):
+        if self.kb.currentData() != self.setup.state["keyboard"]:
+            self.note.setText("The keyboard switches when you press Done.")
+        else:
+            self.note.setText("")
+
+    def finish(self):
+        s = self.setup.state
+        s["language"] = self.lang.currentData()
+        tz = self.tz.currentText().replace(" ", "_")
+        if tz in self.setup.zones:
+            s["timezone"] = tz
+            s["timezone_picked"] = True
+        new_kb = self.kb.currentData()
+        if new_kb != s["keyboard"]:
+            s["keyboard"] = new_kb
+            save_state(s)
+            # start again with the new keyboard (Setup comes back on this page's next one)
+            QApplication.exit(RESTART_FOR_KEYBOARD)
+            return
+        save_state(s)
+        self.setup.go(self.setup.welcome)
+
+
+class Internet(Page):
+    def __init__(self, setup):
+        super().__init__()
+        self.setup = setup
+        self.workers = []
+        self.body.addWidget(title("Connect to the internet"))
+        self.status = text("Looking for Wi-Fi…")
+        self.body.addWidget(self.status)
+        self.list = QListWidget()
+        f = self.list.font()
+        f.setPointSizeF(f.pointSizeF() * 1.25)
+        self.list.setFont(f)
+        self.list.setSpacing(4)
+        self.list.itemClicked.connect(self.picked)
+        self.body.addWidget(self.list, 1)
+        self.pw_row = QWidget()
+        pw = QHBoxLayout(self.pw_row)
+        pw.setContentsMargins(0, 0, 0, 0)
+        self.pw = QLineEdit()
+        self.pw.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pw.setPlaceholderText("Wi-Fi password")
+        self.pw.setMinimumHeight(44)
+        self.pw.returnPressed.connect(self.connect_wifi)
+        pw.addWidget(self.pw, 1)
+        self.join = big_button("Connect")
+        self.join.clicked.connect(self.connect_wifi)
+        pw.addWidget(self.join)
+        self.pw_row.hide()
+        self.body.addWidget(self.pw_row)
+
+        back = big_button("Back")
+        back.clicked.connect(setup.back)
+        self.buttons.addWidget(back)
+        refresh = big_button("Look again")
+        refresh.clicked.connect(self.scan)
+        self.buttons.addWidget(refresh)
+        self.buttons.addStretch(1)
+        self.next = big_button("Next", primary=True)
+        self.next.clicked.connect(setup.next)
+        self.buttons.addWidget(self.next)
+
+    def background(self, fn, then, *args):
+        w = Worker(fn, *args)
+        w.done.connect(then)
+        w.finished.connect(lambda: self.workers.remove(w))
+        self.workers.append(w)
+        w.start()
+
+    def shown(self):
+        self.next.setText("Next")
+        self.background(online, self.checked)
+
+    def checked(self, ok):
+        if ok is True:
+            self.status.setText("✔ Connected to the internet.")
+            self.next.setText("Next")
+            self.setup.internet_up()
+        else:
+            self.status.setText("Pick your Wi-Fi. No internet? You can still install: "
+                                "press Skip.")
+            self.next.setText("Skip")
+        self.scan()
+
+    def scan(self):
+        self.list.clear()
+        self.list.addItem("Looking for Wi-Fi…")
+        self.background(wifi_list, self.scanned)
+
+    def scanned(self, nets):
+        self.list.clear()
+        if isinstance(nets, Exception) or not nets:
+            self.list.addItem("No Wi-Fi found. A network cable works too.")
+            return
+        for n in nets:
+            bars = "▂▄▆█"[:max(1, min(4, n["signal"] // 25 + 1))]
+            label = f"{n['ssid']}    {bars}" + ("  🔒" if n["secure"] else "")
+            if n["connected"]:
+                label += "    ✔ connected"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, n)
+            self.list.addItem(item)
+
+    def picked(self, item):
+        n = item.data(Qt.ItemDataRole.UserRole)
+        if not n or n["connected"]:
+            return
+        self.ssid = n["ssid"]
+        if n["secure"]:
+            self.pw.clear()
+            self.pw.setPlaceholderText(f"Password for {n['ssid']}")
+            self.pw_row.show()
+            self.pw.setFocus()
+        else:
+            self.connect_wifi()
+
+    def connect_wifi(self):
+        self.status.setText(f"Connecting to {self.ssid}…")
+        self.join.setEnabled(False)
+        self.background(wifi_connect, self.connected, self.ssid, self.pw.text())
+
+    def connected(self, error):
+        self.join.setEnabled(True)
+        if error:
+            self.status.setText("Couldn't connect. Check the password and try again.")
+            return
+        self.pw_row.hide()
+        self.pw.clear()
+        self.background(online, self.checked)
+
+
+class Launcher(Page):
+    def __init__(self, setup):
+        super().__init__()
+        self.setup = setup
+        self.body.addStretch(1)
+        self.body.addWidget(title("Which Minecraft launcher do you want?"))
+        self.body.addWidget(text("Only the one you pick is installed."))
+        self.group = QButtonGroup(self)
+        self.cards = {}
+        for key, name, about in (
+            ("mcos-launcher", "MC OS Launcher",
+             "Made for MC OS. Easy modpacks, and Minecraft and your mods update by "
+             "themselves. Recommended."),
+            ("atlauncher", "ATLauncher",
+             "The classic launcher, with thousands of ready-made modpacks."),
+        ):
+            card = QFrame()
+            card.setFrameShape(QFrame.Shape.StyledPanel)
+            lay = QVBoxLayout(card)
+            lay.setContentsMargins(18, 14, 18, 14)
+            radio = QRadioButton(name)
+            f = radio.font()
+            f.setPointSizeF(f.pointSizeF() * 1.5)
+            f.setWeight(QFont.Weight.DemiBold)
+            radio.setFont(f)
+            self.group.addButton(radio)
+            lay.addWidget(radio)
+            lay.addWidget(text(about, 1.1))
+            card.mousePressEvent = lambda _e, r=radio: r.setChecked(True)
+            self.cards[key] = radio
+            self.body.addWidget(card)
+            # only what's on the USB stick (both are, on a normal build)
+            card.setVisible(bool(shutil.which(key)) or not os.path.exists("/run/rootfsbase"))
+        self.cards["mcos-launcher"].setChecked(True)
+        if not shutil.which("mcos-launcher") and shutil.which("atlauncher"):
+            self.cards["atlauncher"].setChecked(True)
+        self.body.addStretch(2)
+
+        back = big_button("Back")
+        back.clicked.connect(setup.back)
+        self.buttons.addWidget(back)
+        self.buttons.addStretch(1)
+        nxt = big_button("Next", primary=True)
+        nxt.clicked.connect(self.finish)
+        self.buttons.addWidget(nxt)
+
+    def finish(self):
+        self.setup.state["launcher"] = next(k for k, r in self.cards.items() if r.isChecked())
+        self.setup.next()
+
+
+class Password(Page):
+    def __init__(self, setup):
+        super().__init__()
+        self.setup = setup
+        self.body.addStretch(1)
+        self.body.addWidget(title("Choose a password"))
+        self.body.addWidget(text(
+            "You type it every time the computer starts, and when MC OS asks for it to change "
+            "settings. <b>Don't forget it:</b> without it, nobody can get into this computer's "
+            "files, not even us."))
+        self.pw = QLineEdit()
+        self.again = QLineEdit()
+        for field, hint in ((self.pw, "Password"), (self.again, "Type it again")):
+            field.setEchoMode(QLineEdit.EchoMode.Password)
+            field.setPlaceholderText(hint)
+            field.setMinimumHeight(48)
+            f = field.font()
+            f.setPointSizeF(f.pointSizeF() * 1.3)
+            field.setFont(f)
+            field.textChanged.connect(self.check)
+            self.body.addWidget(field)
+        self.again.returnPressed.connect(lambda: self.nxt.isEnabled() and self.finish())
+        self.pw.returnPressed.connect(self.again.setFocus)
+        show = QCheckBox("Show password")
+        show.toggled.connect(lambda on: [f.setEchoMode(QLineEdit.EchoMode.Normal if on else
+                                                       QLineEdit.EchoMode.Password)
+                                         for f in (self.pw, self.again)])
+        self.body.addWidget(show)
+        self.hint = text("", 1.05)
+        self.body.addWidget(self.hint)
+        self.body.addStretch(2)
+
+        back = big_button("Back")
+        back.clicked.connect(setup.back)
+        self.buttons.addWidget(back)
+        self.buttons.addStretch(1)
+        self.nxt = big_button("Next", primary=True)
+        self.nxt.clicked.connect(self.finish)
+        self.buttons.addWidget(self.nxt)
+
+    def shown(self):
+        self.check()
+        self.pw.setFocus()
+
+    def check(self):
+        a, b = self.pw.text(), self.again.text()
+        ok = bool(a) and a == b
+        self.nxt.setEnabled(ok)
+        if not a:
+            self.hint.setText("")
+        elif b and a != b:
+            self.hint.setText("<span style='color:#c0392b'>The two passwords aren't the same."
+                              "</span>")
+        elif len(a) < 6:
+            self.hint.setText("Tip: a longer password is safer.")
+        else:
+            self.hint.setText("")
+
+    def finish(self):
+        self.setup.state["password"] = self.pw.text()
+        self.setup.next()
+
+
+class Erase(Page):
+    def __init__(self, setup):
+        super().__init__()
+        self.setup = setup
+        self.body.addStretch(1)
+        self.heading = title("Everything on this computer will be erased")
+        self.body.addWidget(self.heading)
+        warn = QFrame()
+        warn.setStyleSheet("QFrame { background: rgba(192,57,43,0.12); border: 2px solid "
+                           "#c0392b; border-radius: 6px; }")
+        wl = QVBoxLayout(warn)
+        wl.setContentsMargins(20, 16, 20, 16)
+        w = text("MC OS replaces <b>everything</b> on the drive below: Windows or any other "
+                 "system, files, photos, games, saves. <b>This can't be undone.</b><br><br>"
+                 "Copy anything you want to keep to a USB stick or the cloud first. "
+                 "If you're not sure, press Turn off now.", 1.2)
+        w.setStyleSheet("background: transparent; border: none;")
+        wl.addWidget(w)
+        self.body.addWidget(warn)
+        self.drive_title = text("", 1.15)
+        self.body.addWidget(self.drive_title)
+        self.drive_box = QVBoxLayout()
+        self.body.addLayout(self.drive_box)
+        self.drive_group = QButtonGroup(self)
+        self.sure = QCheckBox("I understand that everything on this drive will be erased")
+        f = self.sure.font()
+        f.setPointSizeF(f.pointSizeF() * 1.2)
+        self.sure.setFont(f)
+        self.sure.toggled.connect(self.check)
+        self.body.addWidget(self.sure)
+        self.body.addStretch(2)
+
+        back = big_button("Back")
+        back.clicked.connect(setup.back)
+        self.buttons.addWidget(back)
+        off = big_button("Turn off")
+        off.clicked.connect(lambda: subprocess.run(["systemctl", "poweroff"]))
+        self.buttons.addWidget(off)
+        self.buttons.addStretch(1)
+        self.go = big_button("Erase and install", danger=True)
+        self.go.clicked.connect(self.finish)
+        self.buttons.addWidget(self.go)
+
+    def shown(self):
+        self.sure.setChecked(False)
+        for b in self.drive_group.buttons():
+            self.drive_group.removeButton(b)
+            b.deleteLater()
+        while self.drive_box.count():
+            item = self.drive_box.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self.drives = self.setup.drives
+        usable = [d for d in self.drives if d["big_enough"]]
+        if not usable:
+            small = ", ".join(f"{d['model']} ({size_text(d['size'])})" for d in self.drives)
+            self.drive_title.setText(
+                "<b>No drive here is big enough for MC OS</b> (it needs at least 24 GB)."
+                + (f" Found: {small}." if small else " No drive was found at all."))
+            self.sure.hide()
+            self.check()
+            return
+        self.sure.show()
+        self.heading.setText("Everything on this computer will be erased" if len(usable) == 1
+                             else "Everything on the drive you pick will be erased")
+        if len(usable) == 1:
+            d = usable[0]
+            self.drive_title.setText(f"Drive: <b>{d['model']}</b>, {size_text(d['size'])}"
+                                     + (" (USB)" if d["usb"] else ""))
+        else:
+            self.drive_title.setText("This computer has more than one drive. Pick the one "
+                                     "for MC OS (only that one is erased):")
+        for i, d in enumerate(usable if len(usable) > 1 else []):
+            r = QRadioButton(f"{d['model']}, {size_text(d['size'])}"
+                             + (" (USB)" if d["usb"] else ""))
+            f = r.font()
+            f.setPointSizeF(f.pointSizeF() * 1.2)
+            r.setFont(f)
+            r.setProperty("path", d["path"])
+            r.toggled.connect(self.check)
+            self.drive_group.addButton(r)
+            self.drive_box.addWidget(r)
+            if i == 0:
+                r.setChecked(True)
+        self.usable = usable
+        self.check()
+
+    def chosen(self):
+        if not getattr(self, "usable", None):
+            return None
+        if len(self.usable) == 1:
+            return self.usable[0]["path"]
+        b = self.drive_group.checkedButton()
+        return b.property("path") if b else None
+
+    def check(self):
+        self.go.setEnabled(self.sure.isChecked() and bool(self.chosen())
+                           and any(d["big_enough"] for d in self.setup.drives))
+
+    def finish(self):
+        self.setup.state["disk"] = self.chosen()
+        self.setup.install()
+
+
+class Installing(Page):
+    def __init__(self, setup):
+        super().__init__()
+        self.body.addStretch(1)
+        self.body.addWidget(title("Installing MC OS"))
+        self.step = text("Starting…")
+        self.body.addWidget(self.step)
+        self.bar = QProgressBar()
+        self.bar.setMinimumHeight(30)
+        self.bar.setRange(0, 100)
+        self.body.addWidget(self.bar)
+        self.body.addWidget(text("This takes about 10 minutes. Don't turn the computer off.",
+                                 1.05))
+        self.body.addStretch(2)
+
+
+class Done(Page):
+    def __init__(self, setup):
+        super().__init__()
+        self.body.addStretch(1)
+        self.body.addWidget(title("MC OS is installed!"))
+        self.body.addWidget(text("Take the USB stick out, then press Restart. When the "
+                                 "computer starts, type your password and you're in."))
+        self.body.addStretch(2)
+        self.buttons.addStretch(1)
+        b = big_button("Restart", primary=True)
+        b.clicked.connect(lambda: subprocess.run(["systemctl", "reboot"]))
+        self.buttons.addWidget(b)
+
+
+class Failed(Page):
+    def __init__(self, setup):
+        super().__init__()
+        self.body.addStretch(1)
+        self.body.addWidget(title("Something went wrong"))
+        self.why = text("")
+        self.body.addWidget(self.why)
+        self.body.addWidget(text("You can try again. If it keeps happening, the details are "
+                                 "in /tmp/mcos-install.log.", 1.05))
+        self.body.addStretch(2)
+        off = big_button("Turn off")
+        off.clicked.connect(lambda: subprocess.run(["systemctl", "poweroff"]))
+        self.buttons.addWidget(off)
+        self.buttons.addStretch(1)
+        again = big_button("Try again", primary=True)
+        again.clicked.connect(lambda: setup.go(setup.erase))
+        self.buttons.addWidget(again)
+
+
+# ---------------------------------------------------------------- the window
+
+class Setup(QStackedWidget):
+    def __init__(self, auto=False, find_drives=True):
+        super().__init__()
+        self.setWindowTitle("MC OS Setup")
+        self.setWindowIcon(QIcon.fromTheme("mcos"))
+        self.auto = auto
+        saved = load_state()
+        self.state = {"language": "en_US.UTF-8", "keyboard": "us", "timezone": "UTC",
+                      "launcher": "mcos-launcher"}
+        self.state.update(saved)
+        self.state.pop("password", None)
+        self.layouts = keyboard_layouts()
+        self.zones = time_zones()
+        self.drives = []
+        self.tz_worker = None
+
+        self.welcome = Welcome(self)
+        self.region_page = Region(self)
+        self.internet = Internet(self)
+        self.launcher = Launcher(self)
+        self.password = Password(self)
+        self.erase = Erase(self)
+        self.installing = Installing(self)
+        self.done_page = Done(self)
+        self.failed = Failed(self)
+        self.flow = [self.welcome, self.internet, self.launcher, self.password, self.erase]
+        for p in (self.welcome, self.region_page, self.internet, self.launcher, self.password,
+                  self.erase, self.installing, self.done_page, self.failed):
+            self.addWidget(p)
+        self.launcher.cards.get(self.state["launcher"], self.launcher.cards["mcos-launcher"]
+                                ).setChecked(True)
+        self.history = []
+        self.go(self.welcome, remember=False)
+        if find_drives:
+            self.refresh_drives()
+        if auto:
+            QTimer.singleShot(3000, self.auto_step)
+
+    def refresh_drives(self):
+        w = Worker(drives)
+        w.done.connect(lambda d: setattr(self, "drives", d if isinstance(d, list) else []))
+        w.finished.connect(lambda: setattr(self, "_drives_worker", None))
+        self._drives_worker = w
+        w.start()
+
+    def serial(self, text):
+        """CI's install test follows along on the serial port."""
+        if self.auto:
+            try:
+                with open("/dev/ttyS0", "w") as port:
+                    port.write("MC OS Setup: " + text + "\n")
+            except OSError:
+                pass
+
+    def go(self, page, remember=True):
+        self.serial("page " + type(page).__name__)
+        if remember and self.currentWidget() is not page:
+            self.history.append(self.currentWidget())
+        self.setCurrentWidget(page)
+        page.shown()
+
+    def next(self):
+        cur = self.currentWidget()
+        if cur in self.flow and self.flow.index(cur) + 1 < len(self.flow):
+            self.go(self.flow[self.flow.index(cur) + 1])
+
+    def back(self):
+        if self.history:
+            page = self.history.pop()
+            self.setCurrentWidget(page)
+            page.shown()
+
+    def internet_up(self):
+        if self.state.get("timezone_picked") or self.tz_worker:
+            return
+        self.tz_worker = Worker(guess_time_zone)
+        self.tz_worker.done.connect(self.got_time_zone)
+        self.tz_worker.start()
+
+    def got_time_zone(self, tz):
+        if isinstance(tz, str) and tz in self.zones and not self.state.get("timezone_picked"):
+            self.state["timezone"] = tz
+            save_state({k: v for k, v in self.state.items() if k != "password"})
+
+    def install(self):
+        self.history.clear()
+        self.go(self.installing, remember=False)
+        cfg = {k: self.state[k] for k in ("disk", "password", "launcher", "language",
+                                          "keyboard", "timezone")}
+        cfg["test"] = self.auto
+        self.proc = QProcess(self)
+        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self.backend_output)
+        self.proc.finished.connect(self.backend_finished)
+        self.error = None
+        self.proc.start(BACKEND, ["install"])
+        self.proc.write(json.dumps(cfg).encode())
+        self.proc.closeWriteChannel()
+        self.state.pop("password", None)
+
+    def backend_output(self):
+        while self.proc.canReadLine():
+            line = bytes(self.proc.readLine()).decode(errors="replace").strip()
+            self.serial(line)
+            if line.startswith("PROGRESS "):
+                _, pct, what = (line.split(" ", 2) + [""])[:3]
+                self.installing.bar.setValue(int(pct))
+                self.installing.step.setText(what + "…" if what != "Done" else what)
+            elif line.startswith("ERROR "):
+                self.error = line[6:]
+
+    def backend_finished(self, code, _status):
+        self.backend_output()
+        if code == 0 and not self.error:
+            self.go(self.done_page, remember=False)
+            if self.auto:
+                QTimer.singleShot(3000, lambda: subprocess.run(["systemctl", "poweroff"]))
+        else:
+            self.failed.why.setText(self.error or "The installer stopped unexpectedly.")
+            self.go(self.failed, remember=False)
+            if self.auto:
+                print("MC OS autoinstall FAILED:", self.error, flush=True)
+                subprocess.run(["sh", "-c", "cat /tmp/mcos-install.log > /dev/ttyS0"])
+                QTimer.singleShot(3000, lambda: subprocess.run(["systemctl", "poweroff"]))
+
+    def auto_step(self):
+        """CI's install test: press through every page."""
+        cur = self.currentWidget()
+        if cur is self.welcome:
+            self.next()
+        elif cur is self.internet:
+            self.next()
+        elif cur is self.launcher:
+            self.launcher.finish()
+        elif cur is self.password:
+            self.password.pw.setText("mcos-test")
+            self.password.again.setText("mcos-test")
+            self.password.finish()
+        elif cur is self.erase:
+            if not self.drives:
+                self.serial("no drives found yet: " + subprocess.run(
+                    [BACKEND, "drives"], capture_output=True, text=True).stderr[-300:])
+                self.refresh_drives()
+                QTimer.singleShot(2000, self.auto_step)
+                return
+            self.erase.shown()
+            self.erase.sure.setChecked(True)
+            if self.erase.go.isEnabled():
+                self.erase.finish()
+            return
+        QTimer.singleShot(1500, self.auto_step)
+
+
+def screenshots(folder):
+    """A picture of every page, with made-up drives (no installing)."""
+    os.makedirs(folder, exist_ok=True)
+    s = Setup(find_drives=False)
+    s.resize(1280, 800)
+    s.drives = [{"path": "/dev/nvme0n1", "size": 512110190592, "model": "Samsung SSD 980",
+                 "usb": False, "big_enough": True},
+                {"path": "/dev/sda", "size": 2000398934016, "model": "WD Blue",
+                 "usb": False, "big_enough": True}]
+    s.state["timezone"] = "Europe/Berlin"
+    s.internet.shown = lambda: None
+    s.internet.status.setText("Pick your Wi-Fi. No internet? You can still install: "
+                              "press Skip.")
+    s.internet.next.setText("Skip")
+    s.internet.scanned([{"ssid": "Home Wi-Fi", "signal": 82, "secure": True, "connected": False},
+                        {"ssid": "Neighbours", "signal": 40, "secure": True, "connected": False},
+                        {"ssid": "Cafe Free", "signal": 20, "secure": False,
+                         "connected": False}])
+    pages = [("1-welcome", s.welcome), ("2-region", s.region_page), ("3-internet", s.internet),
+             ("4-launcher", s.launcher), ("5-password", s.password), ("6-erase", s.erase),
+             ("7-installing", s.installing), ("8-done", s.done_page), ("9-failed", s.failed)]
+    s.show()
+    for name, page in pages:
+        s.go(page, remember=False)
+        if page is s.erase:
+            s.erase.sure.setChecked(True)
+        if page is s.installing:
+            s.installing.bar.setValue(42)
+            s.installing.step.setText("Copying MC OS onto the drive…")
+        if page is s.failed:
+            s.failed.why.setText("Copying MC OS failed: input/output error")
+        QApplication.processEvents()
+        s.grab().save(os.path.join(folder, name + ".png"))
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("mcos-install")
+    app.setApplicationDisplayName("MC OS Setup")
+    if "--screenshots" in sys.argv:
+        screenshots(sys.argv[sys.argv.index("--screenshots") + 1])
+        return 0
+    if os.geteuid() != 0:
+        sys.exit("MC OS Setup runs as root, from the MC OS USB stick.")
+    s = Setup(auto=autoinstall())
+    s.showFullScreen()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

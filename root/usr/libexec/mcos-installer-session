@@ -1,0 +1,55 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: what the MC OS USB stick shows instead of a desktop: MC OS Setup
+# (/usr/bin/mcos-install), full screen in the "cage" kiosk compositor.
+# Started by mcos-installer.service on the USB stick only (the installed system
+# turns it off). Setup asks to be started again when the keyboard is changed, so
+# cage gets the new layout; if Setup ever closes or crashes it comes straight back.
+set -u
+state=/run/mcos-install
+mkdir -p "$state"
+export QT_QPA_PLATFORM=wayland
+export QT_QPA_PLATFORMTHEME=kde
+export QT_STYLE_OVERRIDE=Breeze
+export XDG_CURRENT_DESKTOP=KDE
+export XCURSOR_THEME=breeze_cursors
+serial() { grep -q mcos.autoinstall /proc/cmdline && echo "MC OS Setup: $*" >/dev/ttyS0 2>/dev/null; true; }
+# the start-up splash (plymouth) still holds the screen: cage can't take the graphics card
+# until it's gone
+plymouth quit 2>/dev/null
+for _ in $(seq 50); do
+    pidof plymouthd >/dev/null || break
+    sleep 0.2
+done
+pidof plymouthd >/dev/null && { serial "plymouthd still running, killing it"; pkill -x plymouthd; sleep 1; }
+# Fedora 45's text console on tty1 (kmscon) also holds the graphics card
+systemctl stop kmsconvt@tty1.service 2>/dev/null
+fails=0
+while :; do
+    layout=$(cat "$state/keyboard" 2>/dev/null || echo us)
+    XKB_DEFAULT_LAYOUT=$layout cage -d -s -- /usr/bin/mcos-install 2>"$state/cage.log"
+    code=$?
+    cat "$state/cage.log" >&2  # to the journal
+    if grep -q mcos.autoinstall /proc/cmdline && (( fails < 3 )); then
+        head -n 40 "$state/cage.log" | sed 's/^/MC OS Setup: cage: /' >/dev/ttyS0 2>/dev/null
+    fi
+    echo "mcos-installer-session: cage ended with code $code"
+    serial "cage ended with code $code"
+    if (( code != 0 && code != 42 )); then
+        fails=$((fails + 1))
+        if (( fails <= 3 )); then  # who holds the graphics card
+            for c in /dev/dri/card*; do
+                serial "$c: $(fuser -v "$c" 2>&1 | tr '\n' ' ')"
+            done
+            for f in /sys/kernel/debug/dri/*/clients; do
+                [ -r "$f" ] && serial "$f: $(tr '\n' ' ' <"$f")"
+            done
+            serial "sessions: $(loginctl list-sessions --no-legend 2>&1 | tr '\n' ';') active VT: $(cat /sys/class/tty/tty0/active 2>/dev/null)"
+        fi
+        # back off a little when it keeps failing
+        (( fails > 5 )) && sleep 4
+    else
+        fails=0
+    fi
+    sleep 1
+done

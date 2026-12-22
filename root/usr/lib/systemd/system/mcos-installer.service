@@ -2,7 +2,8 @@
 # Enabled only on the USB stick (config.sh); the installed system turns it off.
 [Unit]
 Description=MC OS Setup
-After=systemd-user-sessions.service plymouth-quit.service NetworkManager.service
+After=systemd-user-sessions.service plymouth-quit.service plymouth-quit-wait.service systemd-logind.service NetworkManager.service
+Wants=systemd-logind.service
 Conflicts=getty@tty1.service display-manager.service
 
 [Service]

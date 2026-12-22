@@ -60,6 +60,16 @@ t=0
 while kill -0 $qpid 2>/dev/null; do
     sleep 30; t=$((t + 30))
     if (( t % 60 == 0 )); then shot "$work/qmp1.sock" "install-$(printf %04d $t)s"; fi
+    if (( $(sudo grep -a -c "cage ended with code [^04]" "$out/install-serial.log" 2>/dev/null || echo 0) >= 20 )); then
+        echo "::error::MC OS Setup's screen (cage) keeps failing to start"
+        sudo chown "$USER" "$out/install-serial.log" 2>/dev/null || true
+        echo "--- MC OS Setup lines (first 120) ---"
+        grep -a "MC OS Setup:" "$out/install-serial.log" | head -n 120 | cut -c1-300
+        echo "--- plymouth / logind / seat lines ---"
+        grep -a -i -E "plymouth|logind|seat|drm" "$out/install-serial.log" | head -n 60 | cut -c1-300
+        sudo kill "$(sudo cat "$work/qemu1.pid")" || true
+        exit 1
+    fi
     if (( t >= 2700 )); then
         echo "::error::The install didn't finish within 45 minutes"
         sudo chown "$USER" "$out/install-serial.log" 2>/dev/null || true

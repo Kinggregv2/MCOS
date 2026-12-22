@@ -120,9 +120,8 @@ def drives():
 # ---------------------------------------------------------------- install steps
 
 def partitions(disk):
-    out = run("lsblk", "-J", "-o", "PATH,TYPE", disk)
-    children = json.loads(out)["blockdevices"][0].get("children", [])
-    return [c["path"] for c in children if c["type"] == "part"]
+    out = run("lsblk", "-nrpo", "PATH,TYPE", disk)
+    return [line.split()[0] for line in out.splitlines() if line.endswith(" part")]
 
 
 def uuid(dev):

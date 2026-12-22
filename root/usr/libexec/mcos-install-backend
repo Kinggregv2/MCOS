@@ -217,7 +217,7 @@ def live_root():
 def copy_system(start, end):
     src = live_root()
     excludes = ["/dev/*", "/proc/*", "/sys/*", "/run/*", "/tmp/*", "/mnt/*", "/media/*",
-                "/boot/efi/*", "/var/tmp/*", "/var/cache/dnf/*", "/var/log/journal/*",
+                "/boot/efi", "/var/tmp/*", "/var/cache/dnf/*", "/var/log/journal/*",
                 "/home/*", "/root/*"]
     args = ["rsync", "-aAXHx", "--numeric-ids", "--info=progress2", "--no-inc-recursive"]
     for e in excludes:

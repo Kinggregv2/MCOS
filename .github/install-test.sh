@@ -30,7 +30,7 @@ chmod 644 "$work/vmlinuz" "$work/initrd"
 
 if [[ ${MCOS_CURRENT_SETUP:-} ]]; then
     # a second start-up image after the ISO's own: a dracut hook that puts the files in place
-    # (written into the existing files, so they keep their SELinux labels)
+    # (they have no SELinux labels, so SELinux only warns here; the full test has it on)
     root=$(realpath "$(dirname "$0")/../root") extra=$work/extra
     hook='mount -o remount,rw "$NEWROOT" 2>/dev/null'
     for f in usr/bin/mcos-install usr/libexec/mcos-install-backend usr/libexec/mcos-installer-session \
@@ -43,6 +43,7 @@ if [[ ${MCOS_CURRENT_SETUP:-} ]]; then
         printf '#!/bin/sh\n%s\n' "$hook" >"$extra/$d/dracut/hooks/pre-pivot/99-mcos-setup.sh"
         chmod 755 "$extra/$d/dracut/hooks/pre-pivot/99-mcos-setup.sh"
     done
+    opts+=" enforcing=0"
     truncate -s %4 "$work/initrd"
     (cd "$extra" && find mcos-setup var usr/lib/dracut/hooks/pre-pivot/* |
         cpio -o -H newc --quiet) >>"$work/initrd"
@@ -84,11 +85,13 @@ while kill -0 $qpid 2>/dev/null; do
     sleep 30; t=$((t + 30))
     if (( t % 60 == 0 )); then shot "$work/qmp1.sock" "install-$(printf %04d $t)s"; fi
     failed=$(sudo grep -a -c "cage ended with code [^04]" "$out/install-serial.log" 2>/dev/null || true)
-    if (( ${failed:-0} >= 20 )); then
-        echo "::error::MC OS Setup's screen (cage) keeps failing to start"
+    if (( ${failed:-0} >= 20 )) ||
+        sudo grep -a -q "Failed to start mcos-installer.service" "$out/install-serial.log" 2>/dev/null; then
+        echo "::error::MC OS Setup keeps failing to start"
+        sudo grep -a "mcos-installer.service: " "$out/install-serial.log" | head -n 10 | cut -c1-300 || true
         sudo chown "$USER" "$out/install-serial.log" 2>/dev/null || true
         echo "--- MC OS Setup lines (first 120) ---"
-        grep -a "MC OS Setup:" "$out/install-serial.log" | head -n 120 | cut -c1-300
+        grep -a "MC OS Setup:" "$out/install-serial.log" | head -n 120 | cut -c1-300 || true
         echo "--- plymouth / logind / seat lines ---"
         grep -a -i -E "plymouth|logind|seat|drm" "$out/install-serial.log" | head -n 60 | cut -c1-300
         sudo kill "$(sudo cat "$work/qemu1.pid")" || true

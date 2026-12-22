@@ -353,6 +353,7 @@ def configure(cfg, esp, boot, main, mapped, luks):
     if cfg.get("test"):
         # CI's install test reads how the installed system starts on the serial port
         cmdline += " console=tty0 console=ttyS0,115200 systemd.show_status=1"
+        cmdline += " systemd.journald.forward_to_console=1"
     write("/etc/kernel/cmdline", cmdline + "\n")
 
     # --- the account: no name to pick; one password for the drive, the account and root

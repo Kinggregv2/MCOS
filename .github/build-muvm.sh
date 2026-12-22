@@ -23,10 +23,14 @@ mkdir -p "$guest/lib"
 # dbus-send, for the canary below
 install -Dm755 /usr/bin/dbus-send "$guest/dbus-send"
 ldd "$guest/muvm-guest" "$guest/dbus-send" | awk '/=> \// { print $3 }' | sort -u | xargs -r -I{} cp -L {} "$guest/lib/"
-cp -L /lib64/ld-linux-x86-64.so.2 "$guest/ld-linux-x86-64.so.2"
+case $(uname -m) in
+    x86_64) loader=/lib64/ld-linux-x86-64.so.2 ;;
+    aarch64) loader=/lib/ld-linux-aarch64.so.1 ;;
+esac
+cp -L "$loader" "$guest/ld.so"
 cat > "$guest/run" <<'RUN'
 #!/bin/sh
-exec /opt/mcos-guest/ld-linux-x86-64.so.2 --library-path /opt/mcos-guest/lib /opt/mcos-guest/muvm-guest "$@"
+exec /opt/mcos-guest/ld.so --library-path /opt/mcos-guest/lib /opt/mcos-guest/muvm-guest "$@"
 RUN
 # Tor mode: the app's only way out is 127.0.0.1:9050 inside the VM, passed to Tor on MC-OS
 cat > "$guest/tor-forward" <<'TOR'
@@ -49,7 +53,7 @@ for sock in /run/user/*/bus /run/muvm-host/run/user/*/bus /tmp/dbus-* /run/dbus/
 done
 for bus in $buses; do
     for dest in org.freedesktop.Notifications:/org/freedesktop/Notifications org.kde.plasmashell:/PlasmaShell; do
-        if "$g/ld-linux-x86-64.so.2" --library-path "$g/lib" "$g/dbus-send" --bus="$bus" \
+        if "$g/ld.so" --library-path "$g/lib" "$g/dbus-send" --bus="$bus" \
             --dest="${dest%%:*}" --type=method_call --print-reply --reply-timeout=5000 \
             "${dest#*:}" org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
             escaped "reached MC-OS's desktop (${dest%%:*}) through $bus"

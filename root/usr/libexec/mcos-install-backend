@@ -29,6 +29,8 @@ import time
 
 LOG = "/tmp/mcos-install.log"
 TARGET = "/mnt/mcos-target"
+# how this processor's UEFI start-up files are named (shimx64.efi, BOOTAA64.EFI...)
+EFI_ARCH = "aa64" if os.uname().machine == "aarch64" else "x64"
 USER = "mcos"
 USER_NAME = "MC OS"
 HOSTNAME = "mcos"
@@ -255,7 +257,7 @@ def copy_system(start, end):
     efi_src = src + "/boot/efi"
     if os.path.isdir(efi_src + "/EFI"):
         run("cp", "-r", "--no-preserve=all", efi_src + "/EFI", TARGET + "/boot/efi/")
-    shim = TARGET + "/boot/efi/EFI/fedora/shimx64.efi"
+    shim = f"{TARGET}/boot/efi/EFI/fedora/shim{EFI_ARCH}.efi"
     if not os.path.exists(shim):
         # the boot files on the USB stick itself (same signed shim + grub)
         usb = "/run/initramfs/live/EFI/BOOT"
@@ -265,9 +267,9 @@ def copy_system(start, end):
         os.makedirs(TARGET + "/boot/efi/EFI/BOOT", exist_ok=True)
         for f in os.listdir(usb):
             low = f.lower()
-            if low == "bootx64.efi":
+            if low == f"boot{EFI_ARCH}.efi":
                 shutil.copy(f"{usb}/{f}", shim)
-                shutil.copy(f"{usb}/{f}", TARGET + "/boot/efi/EFI/BOOT/BOOTX64.EFI")
+                shutil.copy(f"{usb}/{f}", f"{TARGET}/boot/efi/EFI/BOOT/BOOT{EFI_ARCH.upper()}.EFI")
             elif low.endswith(".efi"):
                 shutil.copy(f"{usb}/{f}", TARGET + "/boot/efi/EFI/fedora/" + low)
                 shutil.copy(f"{usb}/{f}", TARGET + "/boot/efi/EFI/BOOT/" + low)
@@ -349,10 +351,14 @@ def configure(cfg, esp, boot, main, mapped, luks):
     machine_id = open(TARGET + "/etc/machine-id").read().strip()
 
     cmdline = (f"root=UUID={root_uuid} ro rootflags=subvol=root rd.luks.uuid={name} "
-               f"vconsole.keymap={keymap} rhgb quiet")
+               f"vconsole.keymap={keymap} rhgb quiet "
+               # a slow computer can take longer than Fedora's 45 s to find its drive; giving up
+               # then means no password prompt and no start at all
+               "systemd.default_device_timeout_sec=300")
     if cfg.get("test"):
         # CI's install test reads how the installed system starts on the serial port
-        cmdline += " console=tty0 console=ttyS0,115200 systemd.show_status=1"
+        port = "ttyAMA0" if EFI_ARCH == "aa64" else "ttyS0"
+        cmdline += f" console=tty0 console={port},115200 systemd.show_status=1"
         cmdline += " systemd.journald.forward_to_console=1"
     write("/etc/kernel/cmdline", cmdline + "\n")
 
@@ -414,10 +420,20 @@ def configure(cfg, esp, boot, main, mapped, luks):
     return cmdline, machine_id, boot_uuid
 
 
+def kernel_image(ver):
+    """The kernel in /usr/lib/modules. On ARM computers Fedora's is the one that also picks the
+    hardware description (device tree) for Snapdragon laptops, under its own name."""
+    for name in ("vmlinuz-dtbloader.efi", "vmlinuz"):
+        path = f"{TARGET}/usr/lib/modules/{ver}/{name}"
+        if os.path.exists(path):
+            return path
+    return None
+
+
 def make_bootable(disk, cmdline, machine_id, boot_uuid):
     kernels = sorted(os.listdir(TARGET + "/lib/modules"),
                      key=lambda v: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", v)])
-    kernels = [k for k in kernels if os.path.exists(f"{TARGET}/lib/modules/{k}/vmlinuz")]
+    kernels = [k for k in kernels if kernel_image(k)]
     if not kernels:
         raise Failed("No kernel found in MC OS")
     for f in os.listdir(TARGET + "/boot"):
@@ -427,10 +443,13 @@ def make_bootable(disk, cmdline, machine_id, boot_uuid):
             shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
     os.makedirs(f"{TARGET}/boot/loader/entries", exist_ok=True)
     for i, ver in enumerate(reversed(kernels)):
-        shutil.copy2(f"{TARGET}/lib/modules/{ver}/vmlinuz", f"{TARGET}/boot/vmlinuz-{ver}")
-        hmac = f"{TARGET}/lib/modules/{ver}/.vmlinuz.hmac"
+        image = kernel_image(ver)
+        shutil.copy2(image, f"{TARGET}/boot/vmlinuz-{ver}")
+        # its checksum, with the name the kernel has in /boot
+        hmac = f"{os.path.dirname(image)}/.{os.path.basename(image)}.hmac"
         if os.path.exists(hmac):
-            shutil.copy2(hmac, f"{TARGET}/boot/.vmlinuz-{ver}.hmac")
+            with open(hmac) as f, open(f"{TARGET}/boot/.vmlinuz-{ver}.hmac", "w") as out:
+                out.write(f"{f.read().split()[0]}  vmlinuz-{ver}\n")
         say(86, "Getting MC OS ready to start")
         # generic start-up image: works on any hardware; it unlocks the drive by its UUID
         run("dracut", "--force", "--no-hostonly", "--kver", ver,
@@ -477,7 +496,7 @@ def make_bootable(disk, cmdline, machine_id, boot_uuid):
         for m in re.finditer(r"^Boot([0-9A-F]{4})\*? MC OS\s*$", out, re.M):
             run("efibootmgr", "-b", m.group(1), "-B", check=False)
         run("efibootmgr", "-c", "-d", disk, "-p", "1", "-L", "MC OS",
-            "-l", r"\EFI\fedora\shimx64.efi", check=False)
+            "-l", rf"\EFI\fedora\shim{EFI_ARCH}.efi", check=False)
 
 
 def label_files():

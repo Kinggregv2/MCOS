@@ -141,6 +141,22 @@ def kind_of(path):
     return None
 
 
+def wrong_computer(path, kind):
+    """Why this package can't run on this computer's processor, or None."""
+    name = os.path.basename(path).lower()
+    arm = os.uname().machine == "aarch64"
+    if arm and re.search(r"x86[_-]64|amd64|(?<![a-z0-9])x64|i[3-6]86", name):
+        return ("is made for Intel/AMD computers, and this is an ARM computer. "
+                "Look for a download that says ARM, arm64 or aarch64.")
+    if not arm and re.search(r"aarch64|arm64|armv7|armhf", name):
+        return ("is made for ARM computers, and this is an Intel/AMD computer. "
+                "Look for a download that says x86_64, amd64 or x64.")
+    if arm and kind == "arch":
+        return ("is an Arch package, and those can't be opened on ARM computers. "
+                "Look for an ARM download that is a .rpm or .deb.")
+    return None
+
+
 def safe_name(text):
     return re.sub(r"[^A-Za-z0-9._-]", "_", text)
 
@@ -600,6 +616,10 @@ def open_package(path):
     kind = kind_of(path)
     if not kind or not os.path.isfile(path):
         QMessageBox.warning(None, "Open in sandbox", f"{os.path.basename(path)} is not a package MC-OS can open.")
+        return 1
+    problem = wrong_computer(path, kind)
+    if problem:
+        QMessageBox.warning(None, "Open in sandbox", f"{os.path.basename(path)} {problem}")
         return 1
     ask = AskDialog(path, kind)
     if not ask.exec():

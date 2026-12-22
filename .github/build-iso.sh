@@ -57,7 +57,8 @@ createrepo_c mcos-repo
 curl -fsSL -o /tmp/prismlauncher-copr.gpg \
     https://download.copr.fedorainfracloud.org/results/g3tchoo/prismlauncher/pubkey.gpg
 # RPMs from local-rpms/ go onto the system for MC-OS Apps to install on request
-install -Dm644 -t root/usr/share/mcos/packages local-rpms/*.rpm
+mkdir -p root/usr/share/mcos/packages
+find local-rpms \( -name "*.$(uname -m).rpm" -o -name '*.noarch.rpm' \) -exec install -m644 -t root/usr/share/mcos/packages {} +
 # kiwi 11 dropped --color-output, which Fedora's wrapper still passes
 sed -i 's/ --color-output//' kiwi-build
 ./kiwi-build --kiwi-file=Fedora.kiwi --image-type=iso \
@@ -66,6 +67,8 @@ sed -i 's/ --color-output//' kiwi-build
 # Show what takes the most space, to help keep the ISO small
 root=$PWD/out-build/build/image-root
 if [[ -d $root ]]; then
+    echo "Kernel files:"; ls -l "$root"/usr/lib/modules/*/ "$root"/boot "$root"/boot/efi/EFI/* || true
+    rpm --root "$root" -qa 'kernel*' 'shim*' 'grub2-efi*' || true
     echo "Largest packages (installed size, MiB):"
     { rpm --root "$root" -qa --qf '%{SIZE} %{NAME}\n' | sort -rn | head -40 |
         awk '{printf "%8.1f  %s\n", $1/1048576, $2}'; } || true

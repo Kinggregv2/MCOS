@@ -99,17 +99,26 @@ sudo "${qemu_base[@]}" -boot c \
 qpid=$!
 for at in 20 45 75; do sleep $(( at - ${prev:-0} )); prev=$at; shot "$work/qmp2.sock" "firstboot-${at}s"; done
 type_text "$work/qmp2.sock" mcos-test
-prev=0
-for at in 30 60 120 180; do sleep $(( at - prev )); prev=$at; shot "$work/qmp2.sock" "unlocked-${at}s"; done
+# wait (up to 5 minutes) until the account is logged in, with screenshots along the way
+log=$out/firstboot-serial.log
+plain() { sudo cat "$log" 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g'; }
+t=0
+while (( t < 300 )); do
+    sleep 15; t=$((t + 15))
+    (( t % 60 == 0 )) && shot "$work/qmp2.sock" "unlocked-${t}s"
+    plain | grep -q -E "of User mcos|session-[0-9]+\.scope" && plain | grep -q "Reached target graphical" && break
+done
+sleep 20; shot "$work/qmp2.sock" "desktop"
 sudo kill "$(sudo cat "$work/qemu2.pid")" 2>/dev/null || true
 wait $qpid 2>/dev/null || true
-sudo chown "$USER" "$out/firstboot-serial.log" 2>/dev/null || true
-log=$out/firstboot-serial.log
+sudo chown "$USER" "$log" 2>/dev/null || true
 echo "--- installed system's start (serial) ---"
-grep -a -E "cryptsetup|Reached target|plasmalogin|sddm|of User mcos|Failed|FAILED" "$log" | tail -n 60 || true
+plain | grep -a -E "cryptsetup|Reached target graphical|plasmalogin|of User mcos|session-[0-9]+\.scope|Failed|FAILED" | tail -n 40 || true
+echo "--- last 40 lines ---"
+plain | tail -n 40 | cut -c1-250
 ok=1
-grep -a -q -E "Finished systemd-cryptsetup|Reached target cryptsetup" "$log" || { echo "::error::The drive wasn't unlocked"; ok=0; }
-grep -a -q "Reached target graphical" "$log" || { echo "::error::The installed system didn't reach its desktop target"; ok=0; }
-grep -a -q -E "of User mcos|session-[0-9]+\.scope" "$log" || { echo "::error::Nobody was logged in (no autologin)"; ok=0; }
+plain | grep -q -E "Finished systemd-cryptsetup|Reached target cryptsetup" || { echo "::error::The drive wasn't unlocked"; ok=0; }
+plain | grep -q "Reached target graphical" || { echo "::error::The installed system didn't reach its desktop target"; ok=0; }
+plain | grep -q -E "of User mcos|session-[0-9]+\.scope" || { echo "::error::Nobody was logged in (no autologin)"; ok=0; }
 (( ok )) && echo "install test passed: unlocked, booted, logged in"
 (( ok ))

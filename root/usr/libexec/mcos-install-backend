@@ -362,7 +362,18 @@ def configure(cfg, esp, boot, main, mapped, luks):
     # --- the account: no name to pick; one password for the drive, the account and root
     pw = cfg["password"]
     run("useradd", "-m", "-G", "wheel", "-c", USER_NAME, USER, chroot=True)
-    run("chpasswd", chroot=True, input=f"{USER}:{pw}\nroot:{pw}\n")
+    # set as a hash: chpasswd goes through PAM's password-quality check, which would refuse
+    # simple passwords (or ones containing "mcos"); the person picked theirs, so take it
+    log("$ openssl passwd -6 -stdin  (not logged)")
+    hashed = subprocess.run(["openssl", "passwd", "-6", "-stdin"], input=pw + "\n",
+                            capture_output=True, text=True).stdout.strip()
+    if not hashed.startswith("$6$"):
+        raise Failed("The password couldn't be set")
+    for account in (USER, "root"):
+        log(f"$ chroot {TARGET} usermod -p <hash> {account}")
+        if subprocess.run(["chroot", TARGET, "usermod", "-p", hashed, account],
+                          capture_output=True).returncode != 0:
+            raise Failed("The password couldn't be set")
     run("passwd", "-u", "root", chroot=True, check=False)
     # the drive's unlock screen is the login: straight to the desktop after it
     # (Plasma Login on Fedora 45 KDE, SDDM before it)

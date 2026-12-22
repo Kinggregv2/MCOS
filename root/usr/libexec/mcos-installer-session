@@ -13,7 +13,7 @@ export QT_QPA_PLATFORMTHEME=kde
 export QT_STYLE_OVERRIDE=Breeze
 export XDG_CURRENT_DESKTOP=KDE
 export XCURSOR_THEME=breeze_cursors
-serial() { grep -q mcos.autoinstall /proc/cmdline && echo "MC OS Setup: $*" >/dev/ttyS0 2>/dev/null; true; }
+serial() { grep -q mcos.autoinstall /proc/cmdline && echo "MC OS Setup: $*" >/dev/console 2>/dev/null; true; }
 # the start-up splash (plymouth) still holds the screen: cage can't take the graphics card
 # until it's gone
 plymouth quit 2>/dev/null
@@ -31,7 +31,7 @@ while :; do
     code=$?
     cat "$state/cage.log" >&2  # to the journal
     if grep -q mcos.autoinstall /proc/cmdline && (( fails < 3 )); then
-        head -n 40 "$state/cage.log" | sed 's/^/MC OS Setup: cage: /' >/dev/ttyS0 2>/dev/null
+        head -n 40 "$state/cage.log" | sed 's/^/MC OS Setup: cage: /' >/dev/console 2>/dev/null
     fi
     echo "mcos-installer-session: cage ended with code $code"
     serial "cage ended with code $code"

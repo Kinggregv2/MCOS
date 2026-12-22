@@ -814,7 +814,7 @@ class Setup(QStackedWidget):
         """CI's install test follows along on the serial port."""
         if self.auto:
             try:
-                with open("/dev/ttyS0", "w") as port:
+                with open("/dev/console", "w") as port:
                     port.write("MC OS Setup: " + text + "\n")
             except OSError:
                 pass
@@ -887,7 +887,7 @@ class Setup(QStackedWidget):
             self.go(self.failed, remember=False)
             if self.auto:
                 print("MC OS autoinstall FAILED:", self.error, flush=True)
-                subprocess.run(["sh", "-c", "cat /tmp/mcos-install.log > /dev/ttyS0"])
+                subprocess.run(["sh", "-c", "cat /tmp/mcos-install.log > /dev/console"])
                 QTimer.singleShot(3000, lambda: subprocess.run(["systemctl", "poweroff"]))
 
     def auto_step(self):

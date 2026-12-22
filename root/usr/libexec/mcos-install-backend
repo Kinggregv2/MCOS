@@ -349,7 +349,8 @@ def configure(cfg, esp, boot, main, mapped, luks):
                f"vconsole.keymap={keymap} rhgb quiet")
     if cfg.get("test"):
         # CI's install test reads how the installed system starts on the serial port
-        cmdline += " console=tty0 console=ttyS0,115200 systemd.show_status=1"
+        port = "ttyAMA0" if EFI_ARCH == "aa64" else "ttyS0"
+        cmdline += f" console=tty0 console={port},115200 systemd.show_status=1"
     write("/etc/kernel/cmdline", cmdline + "\n")
 
     # --- the account: no name to pick; one password for the drive, the account and root

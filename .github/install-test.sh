@@ -4,6 +4,8 @@
 # then starts the installed system, types the password at the unlock screen and keeps
 # screenshots of every stage. Fails if the install fails or the drive doesn't start.
 # Usage: install-test.sh <iso> <out-dir>
+# With MCOS_CURRENT_SETUP=1, Setup's files on the ISO are replaced with the ones in root/ while it
+# starts: that tests a change to Setup on an ISO that's already built.
 set -euo pipefail
 iso=$(realpath "$1") out=$2
 mkdir -p "$out"
@@ -25,6 +27,26 @@ initrd=$(grep -m1 -E '^\s*initrd(efi)?\s' "$work/grub.cfg" | awk '{print $2}' | 
 echo "kernel: $kernel  initrd: $initrd  options: $opts"
 xorriso -osirrox on -indev "$iso" -extract "$kernel" "$work/vmlinuz" -extract "$initrd" "$work/initrd" >/dev/null 2>&1
 chmod 644 "$work/vmlinuz" "$work/initrd"
+
+if [[ ${MCOS_CURRENT_SETUP:-} ]]; then
+    # a second start-up image after the ISO's own: a dracut hook that puts the files in place
+    # (written into the existing files, so they keep their SELinux labels)
+    root=$(realpath "$(dirname "$0")/../root") extra=$work/extra
+    hook='mount -o remount,rw "$NEWROOT" 2>/dev/null'
+    for f in usr/bin/mcos-install usr/libexec/mcos-install-backend usr/libexec/mcos-installer-session \
+        usr/lib/systemd/system/mcos-installer.service; do
+        install -D -m 755 "$root/$f" "$extra/mcos-setup/$f"
+        hook+=$'\n'"cp /mcos-setup/$f \"\$NEWROOT/$f\" && echo \"mcos: current $f\" >/dev/console"
+    done
+    for d in usr/lib var/lib; do
+        mkdir -p "$extra/$d/dracut/hooks/pre-pivot"
+        printf '#!/bin/sh\n%s\n' "$hook" >"$extra/$d/dracut/hooks/pre-pivot/99-mcos-setup.sh"
+        chmod 755 "$extra/$d/dracut/hooks/pre-pivot/99-mcos-setup.sh"
+    done
+    truncate -s %4 "$work/initrd"
+    (cd "$extra" && find mcos-setup var usr/lib/dracut/hooks/pre-pivot/* |
+        cpio -o -H newc --quiet) >>"$work/initrd"
+fi
 
 cp "$uefi_vars" "$work/vars.fd"
 qemu-img create -f qcow2 "$work/disk.qcow2" 64G >/dev/null

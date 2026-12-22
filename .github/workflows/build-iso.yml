@@ -4,19 +4,25 @@ on:
     branches: [main]
     paths-ignore: ["**.md"]
   workflow_dispatch:
+    inputs:
+      iso_run:
+        description: "Only run the install test, with the current Setup, on the ISOs of this earlier run (its number)"
+        default: ""
   schedule:
     - cron: "17 4 * * 1" # weekly: recent Fedora updates, and Dolphin rebuilt on Fedora's newest
 
 permissions:
   contents: write # publishing mcos-core as a release
+  actions: read # taking an earlier run's ISO
 
 concurrency:
-  group: build-iso-${{ github.ref }}
+  group: build-iso-${{ github.ref }}-${{ inputs.iso_run }}
   cancel-in-progress: true
 
 jobs:
   # MC OS's own programs get one version for both kinds of computer
   version:
+    if: ${{ !inputs.iso_run }}
     runs-on: ubuntu-latest
     outputs:
       core: ${{ steps.v.outputs.core }}
@@ -183,12 +189,50 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # A change to MC OS Setup, tried on an ISO that's already built (minutes instead of hours)
+  setup-only:
+    if: ${{ inputs.iso_run }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            iso: mc-os-iso
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            iso: mc-os-iso-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.iso }}
+          path: iso
+          run-id: ${{ inputs.iso_run }}
+          github-token: ${{ github.token }}
+      - name: Install test with the current MC OS Setup
+        env:
+          MCOS_CURRENT_SETUP: 1
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ${{ matrix.arch == 'aarch64' && 'qemu-system-arm qemu-efi-aarch64' || 'qemu-system-x86 ovmf' }} qemu-utils imagemagick socat xorriso cpio >/dev/null
+          .github/install-test.sh iso/*.iso install-test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setup-only-${{ matrix.arch }}
+          path: install-test/
+          if-no-files-found: ignore
+          retention-days: 30
+
   # MC-OS Update installs the newest of these releases on every MC-OS (see
   # root/usr/share/mcos/github-apps.json); each computer takes its own kind of .rpm.
   # A failed ARM build doesn't hold back the Intel/AMD one.
   publish:
     needs: [version, iso]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && !inputs.iso_run && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

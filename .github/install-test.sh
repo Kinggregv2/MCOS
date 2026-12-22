@@ -127,7 +127,8 @@ for at in 20 45 75; do sleep $(( (at - ${prev:-0}) * slow )); prev=$at; shot "$w
 type_text "$work/qmp2.sock" mcos-test
 log=$out/firstboot-serial.log
 seen() {  # seen <regex>: in the installed system's messages, without their colours
-    sudo cat "$log" | sed -E 's/\x1b\[[0-9;:?]*[a-zA-Z]//g' | tr -d '\r' | grep -a -q -E "$1"
+    sudo cat "$log" | sed -E 's/\x1b\[[0-9;:?]*[a-zA-Z]//g' | tr -d '\r' >"$work/plain.log"
+    grep -a -q -E "$1" "$work/plain.log"
 }
 unlocked='Finished systemd-cryptsetup|Reached target cryptsetup'
 desktop='Reached target graphical'

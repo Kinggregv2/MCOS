@@ -351,7 +351,10 @@ def configure(cfg, esp, boot, main, mapped, luks):
     machine_id = open(TARGET + "/etc/machine-id").read().strip()
 
     cmdline = (f"root=UUID={root_uuid} ro rootflags=subvol=root rd.luks.uuid={name} "
-               f"vconsole.keymap={keymap} rhgb quiet")
+               f"vconsole.keymap={keymap} rhgb quiet "
+               # a slow computer can take longer than Fedora's 45 s to find its drive; giving up
+               # then means no password prompt and no start at all
+               "systemd.default_device_timeout_sec=300")
     if cfg.get("test"):
         # CI's install test reads how the installed system starts on the serial port
         port = "ttyAMA0" if EFI_ARCH == "aa64" else "ttyS0"

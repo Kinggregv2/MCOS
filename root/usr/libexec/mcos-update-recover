@@ -1,0 +1,30 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: run at start-up (mcos-update-recover.service) in two cases:
+# - the updated system didn't start, so the start-up menu started the copy from before the
+#   update (mcos.fallback): the copy becomes the system again, then restart into it
+# - an update was cut off (power cut) but the system does start: finish it
+set -uo pipefail
+export LANG=C.UTF-8 HOME=/root
+. /usr/libexec/mcos-base
+. /usr/libexec/mcos-update-snapshot
+stage() { echo "## $*"; }
+exec >>/var/log/mcos-update.log 2>&1
+echo "=== $(date '+%F %T') recovering"
+if grep -qw mcos.fallback /proc/cmdline; then
+    plymouth display-message --text="The last update didn't work. Going back to how it was…" 2>/dev/null
+    if go_back; then
+        sync
+        systemctl --force reboot
+        sleep 60
+    fi
+    echo "couldn't make the copy the system again; carrying on in it"
+else
+    plymouth display-message --text="Finishing an update that was interrupted…" 2>/dev/null
+    base_repair
+    base_fallback_arm
+    touch "$STATE/trying"
+    rm -f /var/lib/mcos/update/running
+    plymouth display-message --text="" 2>/dev/null
+fi
+exit 0

@@ -1,0 +1,5 @@
+Explanation: MC-OS: Debian stable, with the newest kernel, firmware, graphics drivers and
+Explanation: Minecraft programs from Debian's own backports, updated like everything else.
+Package: src:linux src:linux-signed-amd64 src:linux-signed-arm64 src:linux-base src:firmware-nonfree src:firmware-sof src:mesa src:libdrm src:wireless-regdb src:gamescope src:prismlauncher
+Pin: release n=trixie-backports
+Pin-Priority: 500

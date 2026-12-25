@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Restart and update
+Comment=Install every update, then restart the computer
+Exec=/usr/bin/mcos-update --restart
+Icon=system-reboot
+Categories=System;
+Keywords=update;shut down;turn off;restart;reboot;power;

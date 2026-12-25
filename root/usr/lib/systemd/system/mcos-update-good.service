@@ -1,0 +1,12 @@
+# MC-OS: the first start after an update reached the desktop: keep the update
+[Unit]
+Description=MC-OS: check that the updated system starts
+After=display-manager.service
+ConditionPathExists=/var/lib/mcos/update/trying
+ConditionKernelCommandLine=!mcos.fallback
+
+[Service]
+ExecStart=/usr/libexec/mcos-update-good
+
+[Install]
+WantedBy=graphical.target

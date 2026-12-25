@@ -3,12 +3,12 @@
 #
 # Checks for updates in the background and, when asked, updates
 # - all system packages: apps, the kernel, drivers (NVIDIA modules are
-#   rebuilt by akmods automatically), Discord, firmware packages
+#   rebuilt automatically), Discord, firmware packages
 # - Flatpak apps (system and the user's own)
 # - firmware of the computer's parts (fwupd)
-# - MC-OS itself, when a new MC-OS version (a newer Fedora base) is out
+# - MC-OS itself, when a new MC-OS version (a newer Fedora or Debian base) is out
 # - MC-Browser, Audio Nodes, and programs downloaded from GitHub releases
-#   (sandboxed or installed .rpm), from
+#   (sandboxed or installed), from
 #   their GitHub project (/usr/libexec/mcos-github-apps)
 # - the Linux inside each MC-OS Sandbox (mcos-sandbox refresh-all)
 # - whatever other programs register under ~/.local/share/mcos-update/providers
@@ -71,21 +71,26 @@ ICON_IDLE = ["mcos-update", "update-none", "system-software-update"]
 ICON_AVAILABLE = ["mcos-update-available", "update-high", "system-software-update"]
 
 
-def installed_fedora():
+def base(what):
+    """What system this MC-OS is built on: base("id") is fedora, debian or cachyos."""
     try:
-        return int(subprocess.run(["rpm", "-E", "%fedora"], capture_output=True,
-                                  text=True, check=True).stdout.strip())
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return None
+        return subprocess.run(["/usr/libexec/mcos-base", what], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
 
 
-def newest_mcos_fedora():
-    """Fedora version that the newest MC-OS is based on, or None if unknown."""
+def newer_version():
+    """The system's version that the newest MC-OS is based on, if this one is older, else None."""
     try:
+        have = int(base("version"))
         with urllib.request.urlopen(VERSION_URL, timeout=20) as r:
-            return int(json.load(r)["fedora"])
-    except Exception:
+            newest = int(json.load(r)[base("id")])
+    except Exception:  # no internet, or an edition without versions (CachyOS)
         return None
+    return newest if newest > have else None
+
+
+SYSTEM = {"fedora": "Fedora", "debian": "Debian"}.get(base("id"), "")
 
 
 class UpdateDialog(QDialog):
@@ -121,14 +126,17 @@ class UpdateDialog(QDialog):
         lay.addWidget(self.buttons)
 
         self.args = args
-        self.rpms = []  # new versions of .rpm programs from GitHub, for the helper to install
+        self.then = {"prepare-shut-down": "shut-down", "prepare-restart": "restart"}.get(args[0])
+        if self.then:  # "Shut down and update": download now, install once the desktop is closed
+            self.args = args = ["prepare"]
+        self.files = []  # new versions of programs from GitHub, for the helper to install
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self.read_output)
         # first, as the user: programs from GitHub, then the Linux inside each sandbox;
         # then the system, as admin. A user step that fails doesn't stop the others.
         self.user_steps = []
-        if args[0] == "update":
+        if args[0] in ("update", "prepare"):
             self.user_steps = [(p, a) for p, a in ((GITHUB_APPS, ["update"]), (SANDBOX, ["refresh-all"]))
                                if os.access(p, os.X_OK)]
             self.user_steps += [(p, ["update"]) for p in providers()]
@@ -149,8 +157,8 @@ class UpdateDialog(QDialog):
             pass
         self.proc.finished.connect(self.done_running)
         args = list(self.args)
-        if self.rpms:
-            args += ["--rpm"] + self.rpms
+        if self.files:
+            args += ["--files"] + self.files
         self.proc.start("pkexec", [HELPER] + args)
 
     def do_restart(self):
@@ -171,15 +179,18 @@ class UpdateDialog(QDialog):
                 self.needs_restart = True
             elif line == "@@ RESTART-UPGRADE":   # new MC-OS downloaded, installs at restart
                 self.needs_restart = self.upgrade_ready = True
-            elif line.startswith("@@ RPM "):     # a GitHub program's new .rpm, for the helper
-                self.rpms.append(line[len("@@ RPM "):])
+            elif line.startswith("@@ PACKAGE "):  # a GitHub program's new package, for the helper
+                self.files.append(line[len("@@ PACKAGE "):])
             else:
                 self.log.appendPlainText(line)
 
     def done_running(self, code, _status):
         self.bar.setRange(0, 1); self.bar.setValue(1)
         self.close_btn.setEnabled(True)
-        if code == 0:
+        if code == 0 and self.then:
+            self.status.setText("Closing the desktop…")
+            subprocess.Popen(["pkexec", HELPER, self.then])
+        elif code == 0:
             self.finished_ok.emit()
             if self.upgrade_ready:
                 self.status.setText("The new MC-OS is ready. Restart to install it.")
@@ -201,10 +212,7 @@ class UpdateDialog(QDialog):
 
 
 def live_session():
-    try:
-        return "rd.live.image" in open("/proc/cmdline").read()
-    except OSError:
-        return False
+    return subprocess.run(["/usr/libexec/mcos-base", "live"]).returncode == 0
 
 
 def online():
@@ -245,18 +253,22 @@ class Tray:
         self.app = app
         self.tray = QSystemTrayIcon(icon(ICON_IDLE))
         self.tray.setToolTip(f"{APP_NAME}: checking…")
-        self.new_fedora = None
+        self.new_version = None
         self.dialog = None
 
         menu = QMenu()
         self.status_action = QAction("Checking for updates…"); self.status_action.setEnabled(False)
         self.update_action = QAction(icon(["system-software-update"]), "Update everything")
         self.update_action.triggered.connect(self.update_everything)
+        self.off_action = QAction(icon(["system-shutdown"]), "Shut down and update")
+        self.off_action.triggered.connect(lambda: self.update_and("shut-down"))
+        self.restart_action = QAction(icon(["system-reboot"]), "Restart and update")
+        self.restart_action.triggered.connect(lambda: self.update_and("restart"))
         self.upgrade_action = QAction(icon(["system-upgrade", "system-software-update"]), "")
         self.upgrade_action.triggered.connect(self.upgrade_mcos)
         self.upgrade_action.setVisible(False)
         check = QAction(icon(["view-refresh"]), "Check now"); check.triggered.connect(self.check)
-        for a in (self.status_action, self.update_action, self.upgrade_action):
+        for a in (self.status_action, self.update_action, self.off_action, self.restart_action, self.upgrade_action):
             menu.addAction(a)
         menu.addSeparator(); menu.addAction(check)
         self._menu, self._actions = menu, [check]
@@ -265,6 +277,7 @@ class Tray:
         self.tray.show()
 
         self.checker = None
+        QTimer.singleShot(3000, self.tell_went_back)
         QTimer.singleShot(FIRST_CHECK_MS, self.check)
         if first_update_needed():
             self.first_timer = QTimer()
@@ -285,7 +298,7 @@ class Tray:
         self.checker.finished.connect(self.checked)
         # Runs unprivileged: only reads the package lists.
         self.checker.start("sh", ["-c",
-            "n=$(dnf -q check-upgrade --refresh 2>/dev/null | grep -c '^[^ ]'); "
+            "n=$(/usr/libexec/mcos-base count 2>/dev/null || true); n=${n:-0}; "
             "f=$(flatpak remote-ls --updates 2>/dev/null | wc -l); "
             f"g=$({GITHUB_APPS} count 2>/dev/null || echo 0); "
             "w=$(fwupdmgr get-updates --json 2>/dev/null | python3 -c 'import json,sys; "
@@ -304,16 +317,15 @@ class Tray:
             count = 0
         except RuntimeError:  # app is shutting down
             return
-        cur, new = installed_fedora(), newest_mcos_fedora()
-        self.new_fedora = new if (cur and new and new > cur) else None
+        self.new_version = newer_version()
 
-        self.upgrade_action.setVisible(bool(self.new_fedora))
-        if self.new_fedora:
-            self.upgrade_action.setText(f"Upgrade to the new MC-OS (Fedora {self.new_fedora})")
-        if count or self.new_fedora:
+        self.upgrade_action.setVisible(bool(self.new_version))
+        if self.new_version:
+            self.upgrade_action.setText(f"Upgrade to the new MC-OS ({SYSTEM} {self.new_version})")
+        if count or self.new_version:
             self.tray.setIcon(icon(ICON_AVAILABLE))
             text = f"{count} update{'s' if count != 1 else ''} available" if count else "Up to date"
-            if self.new_fedora:
+            if self.new_version:
                 text += " · new MC-OS version"
             self.status_action.setText(text)
             self.tray.setToolTip(f"{APP_NAME}: {text}. Click to update everything.")
@@ -344,17 +356,49 @@ class Tray:
         self.dialog.finished.connect(lambda *_: self.check())
         self.dialog.show()
 
+    def update_and(self, then):
+        """Download every update, then close the desktop, install, and turn off (or restart)."""
+        if self.dialog and self.dialog.isVisible():
+            self.dialog.raise_(); return
+        what = "turns off" if then == "shut-down" else "restarts"
+        ok = QMessageBox.question(None, APP_NAME,
+            f"Update everything, then {what.replace('turns off', 'turn off').replace('restarts', 'restart')}?\n\n"
+            "Save your work first: when the updates are downloaded, everything closes, the updates "
+            f"are installed and the computer {what} by itself.")
+        if ok != QMessageBox.StandardButton.Yes:
+            return
+        self.dialog = UpdateDialog(["prepare-" + then], "Downloading updates…")
+        self.dialog.finished.connect(lambda *_: self.check())
+        self.dialog.show()
+
+    def tell_went_back(self):
+        """The last update didn't start, and MC-OS went back to how it was before it."""
+        flag = "/var/lib/mcos/update/went-back"
+        seen = os.path.join(os.path.dirname(FIRST_UPDATE_DONE), "went-back-seen")
+        try:
+            when = open(flag).read().strip()
+        except OSError:
+            return
+        if os.path.exists(seen) and open(seen).read().strip() == when:
+            return
+        os.makedirs(os.path.dirname(seen), exist_ok=True)
+        with open(seen, "w") as f:
+            f.write(when)
+        QMessageBox.information(None, APP_NAME,
+            "The last update stopped MC-OS from starting, so it was undone. Everything is as it was "
+            "before the update, and your files weren't touched. You can try the update again later.")
+
     def upgrade_mcos(self):
-        if not self.new_fedora:
+        if not self.new_version:
             return
         ok = QMessageBox.question(None, APP_NAME,
-            f"Upgrade to the new MC-OS (based on Fedora {self.new_fedora})?\n\n"
+            f"Upgrade to the new MC-OS (based on {SYSTEM} {self.new_version})?\n\n"
             "The download happens now; the upgrade itself is installed during a restart "
             "and can take 15–30 minutes. Your files and apps are kept.")
         if ok != QMessageBox.StandardButton.Yes:
             return
-        self.dialog = UpdateDialog(["upgrade", str(self.new_fedora)],
-                                   f"Downloading MC-OS (Fedora {self.new_fedora})…")
+        self.dialog = UpdateDialog(["upgrade", str(self.new_version)],
+                                   f"Downloading MC-OS ({SYSTEM} {self.new_version})…")
         self.dialog.show()
 
 
@@ -373,7 +417,8 @@ def already_running(message):
 
 def main():
     app = QApplication(sys.argv)
-    if already_running("update" if "--update" in sys.argv else "show"):
+    ask = next((a[2:] for a in sys.argv[1:] if a in ("--update", "--shut-down", "--restart")), "show")
+    if already_running(ask):
         return
     app.setApplicationName(APP_NAME)
     app.setDesktopFileName("mcos-update")
@@ -389,14 +434,18 @@ def main():
     QLocalServer.removeServer(SOCKET)
     server = QLocalServer(); server.listen(SOCKET)
 
+    def do(what):
+        if what == "update":
+            tray.update_everything()
+        elif what in ("shut-down", "restart"):
+            tray.update_and(what)
+
     def on_message():
         conn = server.nextPendingConnection()
         conn.waitForReadyRead(1000)
-        if bytes(conn.readAll()).decode() == "update":
-            tray.update_everything()
+        do(bytes(conn.readAll()).decode())
     server.newConnection.connect(on_message)
-    if "--update" in sys.argv:  # from the app menu entry
-        tray.update_everything()
+    do(ask)  # from the app menu entries
     sys.exit(app.exec())
 
 

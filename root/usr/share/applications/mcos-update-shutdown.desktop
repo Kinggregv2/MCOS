@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Shut down and update
+Comment=Install every update, then turn the computer off
+Exec=/usr/bin/mcos-update --shut-down
+Icon=system-shutdown
+Categories=System;
+Keywords=update;shut down;turn off;restart;reboot;power;

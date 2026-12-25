@@ -1,0 +1,14 @@
+# MC-OS. After a change: sudo update-grub
+GRUB_DEFAULT=0
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_TIMEOUT=1
+# The menu says MC OS. Everything else must see "Debian": the signed GRUB only looks for its
+# files in EFI/debian, and updates of GRUB put them in the folder named after this.
+case "$0" in
+    */grub-mkconfig) GRUB_DISTRIBUTOR="MC OS" ;;
+    *) GRUB_DISTRIBUTOR="Debian" ;;
+esac
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
+GRUB_CMDLINE_LINUX=""
+GRUB_DISABLE_OS_PROBER=true
+GRUB_DISABLE_RECOVERY=true

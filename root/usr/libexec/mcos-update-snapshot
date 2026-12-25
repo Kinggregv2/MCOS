@@ -1,0 +1,53 @@
+# shellcheck shell=bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: the copy of the system made before an update, and going back to it. Loaded by
+# mcos-update-offline, mcos-update-recover and mcos-update-good.
+# The system is the btrfs subvolume "root"; the copy is "root-before-update" next to it (it
+# takes almost no space). /home is its own subvolume: going back never touches people's files.
+# The start-up menu's part (base_fallback_*) differs per system: /usr/lib/mcos/bases.
+STATE=/var/lib/mcos/update
+TOP=/run/mcos-top
+COPY=root-before-update
+
+mount_top() {
+    local dev
+    [[ $(findmnt -no FSTYPE /) == btrfs ]] || return 1
+    dev=$(findmnt -no SOURCE / | sed 's/\[.*//')
+    mkdir -p "$TOP"
+    mountpoint -q "$TOP" || mount -o subvolid=5 "$dev" "$TOP" || return 1
+    [[ -d $TOP/root ]]
+}
+umount_top() { umount "$TOP" 2>/dev/null; rmdir "$TOP" 2>/dev/null; }
+
+remove_copy() {  # remove_copy NAME: only these two, never the system itself
+    [[ $1 == "$COPY" || $1 == root-failed ]] || return 1
+    [[ -d $TOP/$1 ]] || return 0
+    btrfs subvolume delete --recursive "${TOP:?}/${1:?}" || btrfs subvolume delete "${TOP:?}/${1:?}"
+}
+
+make_copy() {
+    mount_top || return 1
+    remove_copy "$COPY"
+    # (made before the "running" and "trying" marks: the copy isn't in the middle of an update)
+    btrfs subvolume snapshot "$TOP/root" "$TOP/$COPY"
+    local rc=$?
+    umount_top
+    return $rc
+}
+
+# The copy becomes the system again (run while the copy is what's running).
+go_back() {
+    mount_top || return 1
+    remove_copy root-failed
+    mv "$TOP/root" "$TOP/root-failed" || return 1
+    if ! btrfs subvolume snapshot "$TOP/$COPY" "$TOP/root"; then
+        mv "$TOP/root-failed" "$TOP/root"; return 1
+    fi
+    mkdir -p "$TOP/root$STATE"
+    date +%s >"$TOP/root$STATE/went-back"
+    base_fallback_restore "$TOP/root"
+    local rc=$?
+    remove_copy root-failed
+    umount_top
+    return $rc
+}

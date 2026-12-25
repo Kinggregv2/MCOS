@@ -14,31 +14,8 @@ version=$(basename "$jar" .jar); version=${version#ATLauncher-}; version=${versi
 [[ $version =~ ^[0-9.]+$ ]] || version=0
 stage=$(mktemp -d)
 install -Dm644 "$jar" "$stage/usr/share/atlauncher/ATLauncher.jar"
-mkdir -p "$stage/usr/bin"
-cat > "$stage/usr/bin/atlauncher" <<'WRAP'
-#!/usr/bin/bash
-# ATLauncher on MC OS: runs from ~/.local/share/atlauncher, where it updates itself.
-set -eu
-dir="$HOME/.local/share/atlauncher"
-mkdir -p "$dir"
-cd "$dir"
-[ -f ATLauncher.jar ] || cp /usr/share/atlauncher/ATLauncher.jar .
-exec java -Dawt.useSystemAAFontSettings=on -Dswing.aatext=true -jar ATLauncher.jar \
-    --working-dir="$dir" "$@"
-WRAP
-chmod 755 "$stage/usr/bin/atlauncher"
-install -Dm644 /dev/stdin "$stage/usr/share/applications/atlauncher.desktop" <<'DESK'
-[Desktop Entry]
-Type=Application
-Name=ATLauncher
-Comment=Minecraft launcher with ready-made modpacks
-Exec=atlauncher
-Icon=atlauncher
-Categories=Game;
-Keywords=game;Minecraft;
-StartupWMClass=com-atlauncher-App
-Terminal=false
-DESK
+install -Dm755 packages/atlauncher/atlauncher "$stage/usr/bin/atlauncher"
+install -Dm644 packages/atlauncher/atlauncher.desktop "$stage/usr/share/applications/atlauncher.desktop"
 for icon in atlauncher/atlauncher.png atlauncher/atlauncher.svg; do
     [[ -f $icon ]] || continue
     case $icon in

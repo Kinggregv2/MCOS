@@ -7,7 +7,7 @@
 #   mcos-github-apps count                           how many have a newer version
 #   mcos-github-apps update                          update them (used by MC-OS Update)
 #
-# Programs that come with MC-OS from GitHub (MC-Browser, Audio Nodes) are listed in
+# Programs that come with MC-OS from GitHub (MC-Browser, Audio Nodes, ...) are listed in
 # /usr/share/mcos/github-apps.json and updated the same way, from their newest release.
 #
 # Where a file came from is read from the download link that browsers and Dolphin
@@ -18,8 +18,9 @@
 # From any other link: when the file behind that same link changes (sites with a fixed
 # "latest" link), the new file is installed; links with the version in them never change.
 # Runs as the user; .rpm files that were installed
-# normally are downloaded here and printed as "@@ RPM <file>" lines, for MC-OS
-# Update's admin helper to install.
+# normally are downloaded here and printed as "@@ PACKAGE <file>" lines, for MC-OS
+# Update's admin helper to install. ("rpm" here means this system's own kind of package:
+# .deb on Debian, .pkg.tar.zst on CachyOS.)
 
 import configparser
 import glob
@@ -43,6 +44,7 @@ SANDBOXES = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.
 API = "https://api.github.com"
 BUILT_IN = "/usr/share/mcos/github-apps.json"
 ARCH = os.uname().machine
+DEB_ARCH = {"x86_64": "amd64", "aarch64": "arm64"}.get(ARCH, ARCH)
 
 
 # ---------------------------------------------------------------------------- storage
@@ -262,19 +264,27 @@ def tag_with_asset(repo, asset_name):
 
 # ---------------------------------------------------------------------------- checks
 
-def rpm_name(path):
-    r = subprocess.run(["rpm", "-qp", "--qf", "%{NAME}", path], capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else None
+def base(*args):
+    """What /usr/libexec/mcos-base says ("" if it fails): the system's own package tools."""
+    r = subprocess.run(["/usr/libexec/mcos-base", *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def rpm_installed(name):
-    return subprocess.run(["rpm", "-q", name], capture_output=True).returncode == 0
+KIND = base("kind") or "rpm"  # this system's packages: rpm, deb or arch
+
+
+def file_name(path):
+    return base("file-name", path) or None
+
+
+def installed_version(name):
+    return base("package-version", name)
 
 
 def still_there(app):
     if app["how"] == "sandbox":
         return os.path.isdir(os.path.join(SANDBOXES, app["sandbox"]))
-    return rpm_installed(app["rpm"])
+    return bool(installed_version(app["rpm"]))
 
 
 def tidy(apps):
@@ -288,8 +298,7 @@ def tidy(apps):
             continue
         pending = app.pop("pending", None)
         if pending and app["how"] == "rpm":
-            now = subprocess.run(["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", app["rpm"]],
-                                 capture_output=True, text=True).stdout
+            now = installed_version(app["rpm"])
             if now == pending["version"]:
                 if app.get("url"):
                     app["sha256"], app["state"] = pending["sha256"], pending["state"]
@@ -309,23 +318,41 @@ def built_in():
         return {}
     apps = {}
     for entry in listed:
-        name = entry["rpm"]
+        name = entry.get(KIND, entry["rpm"])  # (null: not for this system)
+        have = installed_version(name) if name else ""
+        if not have:
+            continue
+        pattern = entry.get(KIND + "_asset") or (entry.get("asset") if KIND == "rpm" else None)
         # with an "asset" pattern (its group: the version), only the version is compared, not the release
-        query = "%{VERSION}" if entry.get("asset") else "%{VERSION}-%{RELEASE}"
-        r = subprocess.run(["rpm", "-q", "--qf", query, name], capture_output=True, text=True)
-        if r.returncode == 0:
-            apps["builtin:" + name] = {"repo": entry["repo"], "rpm": name, "how": "rpm", "name": entry.get("name", name),
-                                       "builtin": True, "version": r.stdout, "pattern": entry.get("asset"),
-                                       "tag_version": entry.get("tag_version", False)}
+        if pattern:
+            have = have.rpartition("-")[0] or have
+        apps["builtin:" + name] = {"repo": entry.get("repo"), "link": entry.get("link"), "rpm": name, "how": "rpm",
+                                   "name": entry.get("name", name), "builtin": True, "version": have,
+                                   "pattern": pattern, "tag_version": entry.get("tag_version", False)}
     return apps
 
 
+def package_pattern(name):
+    """Release files with that package for this computer; the group is the version."""
+    name = re.escape(name)
+    return {"rpm": rf"(?:^|-){name}-([^-]+-[^-]+)\.(?:{ARCH}|noarch)\.rpm$",
+            "deb": rf"^{name}_([^_]+)_(?:{DEB_ARCH}|all)\.deb$",
+            "arch": rf"^{name}-([^-]+-[^-]+)-(?:{ARCH}|any)\.pkg\.tar\.(?:zst|xz)$"}[KIND]
+
+
 def newer_built_in(app):
-    """The newest release's .rpm of a built-in program, if its version isn't the installed one."""
+    """The newest release's package of a built-in program, if its version isn't the installed one."""
+    if app.get("link"):  # always the newest from the maker's own link, which ends at a file with its version
+        url = link_state(app["link"])["final"]
+        name = os.path.basename(urlparse(url).path)
+        m = re.search(app["pattern"], name)
+        if m and m.group(1) != app["version"]:
+            return {"tag_name": m.group(1)}, {"name": name, "browser_download_url": url}
+        return None
     release = api(f"/repos/{app['repo']}/releases/latest")
-    pattern = re.compile(app["pattern"].replace("{ARCH}", ARCH) if app.get("pattern") else
-                         rf"(?:^|-){re.escape(app['rpm'])}-([^-]+-[^-]+)\.(?:{ARCH}|noarch)\.rpm$")
+    pattern = re.compile(app["pattern"].replace("{ARCH}", ARCH) if app.get("pattern") else package_pattern(app["rpm"]))
     for asset in release.get("assets", []):
+        # (GitHub shows a "~" in a file's name as ".")
         m = pattern.search(asset["name"])
         if m and asset.get("browser_download_url"):
             # "tag_version": the file name has no version (e.g. playit_x86_64.rpm), the tag does
@@ -377,7 +404,7 @@ def remember(path, how, sandbox=None):
         app["sandbox"] = sandbox
         key = "sandbox:" + sandbox
     else:
-        name = rpm_name(path)
+        name = file_name(path)
         if not name:
             return 0
         app["rpm"] = name
@@ -423,7 +450,7 @@ def update():
         return 0
     print("## Checking downloaded programs for updates…", flush=True)
     for key, app in every.items():
-        label = app.get("name") or app["repo"].split("/")[1]
+        label = app.get("name") or (app.get("repo") or key).split("/")[-1]
         try:
             found = newer_release(app)
         except Exception as err:
@@ -465,17 +492,16 @@ def update():
             else:
                 print(f"{label}: the update didn't work; the old version was kept", flush=True)
         else:
-            if rpm_name(file) != app["rpm"]:
+            if file_name(file) != app["rpm"]:
                 print(f"{label}: the new file isn't the same program; skipped", flush=True)
                 continue
             if not app.get("builtin"):  # (built-ins are checked against what's installed)
-                version = subprocess.run(["rpm", "-qp", "--qf", "%{VERSION}-%{RELEASE}", file],
-                                         capture_output=True, text=True).stdout
+                version = base("file-version", file)
                 app["pending"] = {"tag": release["tag_name"], "asset": asset["name"],
                                   "version": version, "file": file}
                 if app.get("url"):
                     app["pending"].update(sha256=new_sha, state=release["state"])
-            print(f"@@ RPM {file}", flush=True)
+            print(f"@@ PACKAGE {file}", flush=True)
         if key in apps:
             save(apps)
     return 0

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ATLauncher
+Comment=Minecraft launcher with ready-made modpacks
+Exec=atlauncher
+Icon=atlauncher
+Categories=Game;
+Keywords=game;Minecraft;
+StartupWMClass=com-atlauncher-App
+Terminal=false

@@ -35,6 +35,8 @@ USER = "mcos"
 USER_NAME = "MC OS"
 HOSTNAME = "mcos"
 MIN_SIZE = 24 * 1000**3  # bytes; the system itself takes about 12 GB
+# which system this edition of MC OS is built on: fedora, debian or cachyos
+BASE = subprocess.run(["/usr/libexec/mcos-base", "id"], capture_output=True, text=True).stdout.strip() or "fedora"
 
 
 class Failed(Exception):
@@ -85,7 +87,7 @@ def write(path, text, mode=0o644):
 
 def live_disk():
     """The USB stick (or DVD) MC OS started from, so it's never offered."""
-    for mnt in ("/run/initramfs/live", "/run/initramfs/isoscan"):
+    for mnt in ("/run/initramfs/live", "/run/initramfs/isoscan", "/run/live/medium"):
         src = subprocess.run(["findmnt", "-no", "SOURCE", mnt], capture_output=True,
                              text=True).stdout.strip()
         if src:
@@ -204,6 +206,8 @@ def live_root():
         return os.environ["MCOS_INSTALL_SOURCE"]
     if os.path.isdir("/run/rootfsbase/usr"):
         return "/run/rootfsbase"
+    if os.path.isdir("/run/live/rootfs/filesystem.squashfs/usr"):  # Debian's live-boot
+        return "/run/live/rootfs/filesystem.squashfs"
     opts = subprocess.run(["findmnt", "-no", "OPTIONS", "/"], capture_output=True,
                           text=True).stdout
     m = re.search(r"lowerdir=([^,]+)", opts)
@@ -218,7 +222,7 @@ def copy_system(start, end):
     src = live_root()
     excludes = ["/dev/*", "/proc/*", "/sys/*", "/run/*", "/tmp/*", "/mnt/*", "/media/*",
                 "/boot/efi", "/var/tmp/*", "/var/cache/dnf/*", "/var/log/journal/*",
-                "/home/*", "/root/*"]
+                "/home/*", "/root/*", "/var/cache/apt/archives/*.deb"]
     args = ["rsync", "-aAXHx", "--numeric-ids", "--info=progress2", "--no-inc-recursive"]
     for e in excludes:
         args += ["--exclude", e]
@@ -253,6 +257,8 @@ def copy_system(start, end):
     if code not in (0, 24):  # 24: some files vanished while copying (fine)
         raise Failed(f"Copying MC OS failed (code {code}): " + " / ".join(errors[:3]))
 
+    if BASE != "fedora":
+        return  # their own tools put the start-up files in place (make_bootable_*)
     # the EFI partition is FAT: plain copy, no owners/permissions/links
     efi_src = src + "/boot/efi"
     if os.path.isdir(efi_src + "/EFI"):
@@ -322,10 +328,20 @@ def configure(cfg, esp, boot, main, mapped, luks):
           f"UUID={root_uuid} /home btrfs subvol=home,compress=zstd:1 0 0\n"
           f"UUID={boot_uuid} /boot ext4 defaults 1 2\n"
           f"UUID={esp_uuid} /boot/efi vfat umask=0077,shortname=winnt 0 2\n")
-    write("/etc/crypttab", f"{name} UUID={luks} none discard\n", 0o600)
+    # Debian: "initramfs" makes sure the start-up image can unlock it
+    options = "luks,discard,initramfs" if BASE == "debian" else "discard"
+    write("/etc/crypttab", f"{name} UUID={luks} none {options}\n", 0o600)
     write("/etc/hostname", HOSTNAME + "\n")
-    write("/etc/locale.conf", f"LANG={lang}\n")
-    write("/etc/vconsole.conf", f"KEYMAP={keymap}\nFONT=eurlatgr\n")
+    if not os.path.islink(TARGET + "/etc/locale.conf"):
+        write("/etc/locale.conf", f"LANG={lang}\n")
+    if BASE == "debian":
+        # one file for the unlock screen, the text console and the desktop
+        # (/etc/vconsole.conf is a link to it)
+        write("/etc/default/locale", f"LANG={lang}\n")
+        write("/etc/default/keyboard", f'XKBMODEL="pc105"\nXKBLAYOUT="{layout}"\n'
+              f'XKBVARIANT="{variant}"\nXKBOPTIONS=""\nBACKSPACE="guess"\n')
+    else:
+        write("/etc/vconsole.conf", f"KEYMAP={keymap}\nFONT=eurlatgr\n")
     write("/etc/X11/xorg.conf.d/00-keyboard.conf",
           'Section "InputClass"\n'
           '        Identifier "system-keyboard"\n'
@@ -350,21 +366,27 @@ def configure(cfg, esp, boot, main, mapped, luks):
     run("systemd-machine-id-setup", f"--root={TARGET}")
     machine_id = open(TARGET + "/etc/machine-id").read().strip()
 
-    cmdline = (f"root=UUID={root_uuid} ro rootflags=subvol=root rd.luks.uuid={name} "
-               f"vconsole.keymap={keymap} rhgb quiet "
-               # a slow computer can take longer than Fedora's 45 s to find its drive; giving up
-               # then means no password prompt and no start at all
-               "systemd.default_device_timeout_sec=300")
+    if BASE == "debian":
+        # GRUB's own tools add the drive; /etc/crypttab says how to unlock it
+        cmdline = "quiet splash systemd.default_device_timeout_sec=300"
+    else:
+        cmdline = (f"root=UUID={root_uuid} ro rootflags=subvol=root rd.luks.uuid={name} "
+                   f"vconsole.keymap={keymap} rhgb quiet "
+                   # a slow computer can take longer than Fedora's 45 s to find its drive; giving
+                   # up then means no password prompt and no start at all
+                   "systemd.default_device_timeout_sec=300")
     if cfg.get("test"):
         # CI's install test reads how the installed system starts on the serial port
         port = "ttyAMA0" if EFI_ARCH == "aa64" else "ttyS0"
         cmdline += f" console=tty0 console={port},115200 systemd.show_status=1"
         cmdline += " systemd.journald.forward_to_console=1"
-    write("/etc/kernel/cmdline", cmdline + "\n")
+    if BASE != "debian":
+        write("/etc/kernel/cmdline", cmdline + "\n")
 
     # --- the account: no name to pick; one password for the drive, the account and root
     pw = cfg["password"]
-    run("useradd", "-m", "-G", "wheel", "-c", USER_NAME, USER, chroot=True)
+    groups = "sudo,lpadmin,netdev,plugdev,bluetooth" if BASE == "debian" else "wheel"
+    run("useradd", "-m", "-s", "/bin/bash", "-G", groups, "-c", USER_NAME, USER, chroot=True)
     # set as a hash: chpasswd goes through PAM's password-quality check, which would refuse
     # simple passwords (or ones containing "mcos"); the person picked theirs, so take it
     log("$ openssl passwd -6 -stdin  (not logged)")
@@ -387,8 +409,10 @@ def configure(cfg, esp, boot, main, mapped, luks):
 
     # --- the Minecraft launcher they picked; the other one goes
     other = "mcos-launcher" if cfg.get("launcher") == "atlauncher" else "atlauncher"
-    if run("rpm", "-q", other, chroot=True, check=False).strip().startswith(other):
-        run("rpm", "-e", "--nodeps", other, chroot=True)
+    base = ". /usr/libexec/mcos-base; "
+    if run("bash", "-c", base + f"base_installed {other} && echo yes", chroot=True,
+           check=False).strip() == "yes":
+        run("bash", "-c", base + f"base_remove {other}", chroot=True)
     write("/etc/mcos/launcher", ("atlauncher" if cfg.get("launcher") == "atlauncher"
                                  else "mcos-launcher") + "\n")
 
@@ -431,6 +455,44 @@ def kernel_image(ver):
 
 
 def make_bootable(disk, cmdline, machine_id, boot_uuid):
+    if BASE == "debian":
+        make_bootable_debian(cmdline)
+        startup_entry(disk, rf"\EFI\debian\shim{EFI_ARCH}.efi")
+    else:
+        make_bootable_fedora(cmdline, machine_id, boot_uuid)
+        startup_entry(disk, rf"\EFI\fedora\shim{EFI_ARCH}.efi")
+
+
+def startup_entry(disk, loader):
+    """The computer's start-up list: "MC OS" first."""
+    if not os.path.isdir("/sys/firmware/efi"):
+        return
+    out = run("efibootmgr", check=False)
+    for m in re.finditer(r"^Boot([0-9A-F]{4})\*? MC OS(\s|$)", out, re.M):
+        run("efibootmgr", "-b", m.group(1), "-B", check=False)
+    run("efibootmgr", "-c", "-d", disk, "-p", "1", "-L", "MC OS", "-l", loader, check=False)
+
+
+def make_bootable_debian(cmdline):
+    say(82, "Getting MC OS ready to start")
+    # the USB stick's own start-up parts: not on the installed system
+    run("apt-get", "-y", "purge", "live-boot", "live-boot-initramfs-tools", chroot=True, check=False)
+    grub = TARGET + "/etc/default/grub"
+    text = open(grub).read()
+    text = re.sub(r"^GRUB_CMDLINE_LINUX_DEFAULT=.*$", f'GRUB_CMDLINE_LINUX_DEFAULT="{cmdline}"',
+                  text, flags=re.M)
+    write("/etc/default/grub", text)
+    # start-up image with every driver: works on any hardware; it unlocks the drive (/etc/crypttab)
+    run("update-initramfs", "-c", "-k", "all", chroot=True)
+    say(92, "Setting up start-up")
+    target = {"x64": "x86_64-efi", "aa64": "arm64-efi"}[EFI_ARCH]
+    # Debian's signed shim and GRUB, in EFI/debian and where every computer looks (EFI/boot)
+    run("grub-install", f"--target={target}", "--efi-directory=/boot/efi", "--bootloader-id=debian",
+        "--uefi-secure-boot", "--force-extra-removable", "--no-nvram", chroot=True)
+    run("update-grub", chroot=True)
+
+
+def make_bootable_fedora(cmdline, machine_id, boot_uuid):
     kernels = sorted(os.listdir(TARGET + "/lib/modules"),
                      key=lambda v: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", v)])
     kernels = [k for k in kernels if kernel_image(k)]
@@ -489,14 +551,6 @@ def make_bootable(disk, cmdline, machine_id, boot_uuid):
     run("grub2-editenv", "/boot/grub2/grubenv", "create", chroot=True, check=False)
     run("grub2-editenv", "/boot/grub2/grubenv", "set", "menu_auto_hide=1",
         f"saved_entry={machine_id}-{kernels[-1]}", chroot=True, check=False)
-
-    # the computer's start-up list: "MC OS" first
-    if os.path.isdir("/sys/firmware/efi"):
-        out = run("efibootmgr", check=False)
-        for m in re.finditer(r"^Boot([0-9A-F]{4})\*? MC OS\s*$", out, re.M):
-            run("efibootmgr", "-b", m.group(1), "-B", check=False)
-        run("efibootmgr", "-c", "-d", disk, "-p", "1", "-L", "MC OS",
-            "-l", rf"\EFI\fedora\shim{EFI_ARCH}.efi", check=False)
 
 
 def label_files():

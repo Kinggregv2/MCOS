@@ -1,0 +1,18 @@
+# MC-OS: after an update that was cut off (power cut), or one that didn't start
+[Unit]
+Description=MC-OS: finish or undo an interrupted update
+DefaultDependencies=no
+RequiresMountsFor=/boot /var
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=display-manager.service shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=|/var/lib/mcos/update/running
+ConditionKernelCommandLine=|mcos.fallback
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/mcos-update-recover
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

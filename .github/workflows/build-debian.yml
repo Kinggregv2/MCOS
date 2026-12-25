@@ -1,0 +1,79 @@
+name: Build MC-OS ISO (Debian)
+# On pause (Dec 25): only runs when started by hand
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write # publishing mcos-core as a release
+
+concurrency:
+  group: build-debian-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # the MC-OS apps' newest releases; MC-OS Update keeps them up to date from there
+      - name: Download the MC-OS apps
+        run: |
+          mkdir -p mcos-repo atlauncher
+          get() {  # get REPO PATTERN: an app without a .deb yet is left out, with a warning
+            gh release download -R "$1" --pattern "$2" -D mcos-repo --clobber ||
+              echo "::warning::$1 has no $2 in its newest release: this ISO goes without it"
+          }
+          get MCOperatingSystem/Audio-nodes 'audionodes_*_amd64.deb'
+          get MCOperatingSystem/MC-launcher '*_amd64.deb'
+          get MCOperatingSystem/MCOS-server 'mcos-server_*.deb'
+          get MCOperatingSystem/MCshare 'mc-share_*_amd64.deb'
+          get Kinggregv2/MCOS-store 'mcos-store_*.deb'
+          get Kinggregv2/MC-Browser '*amd64.deb'
+          curl -fsSL -o mcos-repo/discord.deb 'https://discord.com/api/download?platform=linux&format=deb' ||
+            { rm -f mcos-repo/discord.deb; echo "::warning::Couldn't download Discord"; }
+          gh release download -R ATLauncher/ATLauncher --pattern '*.jar' -D atlauncher --clobber ||
+            echo "::warning::Couldn't download ATLauncher"
+          for f in atlauncher.png atlauncher.svg; do
+            curl -fsSL -o "atlauncher/$f" "https://raw.githubusercontent.com/ATLauncher/ATLauncher/master/packaging/aur/atlauncher/$f" || true
+          done
+          ls -l mcos-repo atlauncher
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Build the ISO in a Debian container
+        run: |
+          mkdir -p out work
+          sudo docker run --rm --privileged -e WORK=/work -v "$PWD/work:/work" -v "$PWD":/src -w /src \
+            debian:trixie editions/debian/build-iso.sh
+          sudo chown -R "$USER" out mcos-repo
+          ls -lh out
+
+      - name: Upload the ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: mc-os-debian-iso
+          path: out/*.iso
+          compression-level: 0
+          retention-days: 30
+
+      # Install MC OS with MC OS Setup onto an empty virtual drive, then start it from there
+      - name: Install test (MC OS Setup into QEMU, then start the installed system)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 ovmf qemu-utils imagemagick socat xorriso >/dev/null
+          .github/install-test.sh out/*.iso install-test
+      - name: Upload the install test's screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-test-debian
+          path: install-test/
+          if-no-files-found: ignore
+          retention-days: 30

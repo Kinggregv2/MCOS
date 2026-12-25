@@ -1,57 +1,47 @@
 #!/usr/bin/bash
 # MC-OS Update helper. Runs as root through pkexec, started by mcos-update.
-#   update [--rpm FILE...]
+#   update [--files FILE...]
 #                    update every system package and system Flatpak app; FILEs are new
-#                    versions of installed .rpm programs from GitHub (downloaded by
+#                    versions of installed programs from GitHub (packages downloaded by
 #                    mcos-github-apps), installed only if that program is installed
-#   upgrade N        download the MC-OS version based on Fedora N (installed at restart)
+#   prepare [--files FILE...]
+#                    download it all without installing, for "Shut down and update"
+#   shut-down | restart
+#                    close the desktop, install what "prepare" downloaded, then turn the
+#                    computer off (or restart): /usr/libexec/mcos-update-offline
+#   upgrade N        download the MC-OS version based on version N of the system
+#                    (Fedora: installed at restart)
 #   finish-upgrade   restart into the downloaded upgrade
 # Lines starting "## " name the current stage; "@@ RESTART" / "@@ RESTART-UPGRADE"
 # tell the tray app a restart is needed.
+# What differs between Fedora, Debian and CachyOS is in /usr/lib/mcos/bases.
 set -uo pipefail
 export LANG=C.UTF-8
+. /usr/libexec/mcos-base
+
+STATE=/var/lib/mcos/update   # what "prepare" left for mcos-update-offline
 
 stage() { echo "## $*"; }
 
-needs_restart() {
-    if dnf needs-restarting -r >/dev/null 2>&1; then
-        return 1
-    elif [[ $? -eq 1 ]]; then
-        return 0
-    fi
-    # Fallback: a newer kernel is installed than the one running.
-    newest=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core | sort -V | tail -1)
-    [[ -n $newest && $newest != "$(uname -r)" ]]
-}
-
 update_all() {
     stage "Updating apps, drivers and the system…"
-    # Dolphin comes from MC-OS's core release instead (patched: Delete erases for good,
-    # packages/dolphin/); --skip-broken: an add-on needing a newer Dolphin waits for it
-    dnf -y upgrade --refresh --skip-broken --exclude=dolphin --exclude=dolphin-libs || return 1
-
-    if command -v akmods >/dev/null; then
-        # Build driver modules (NVIDIA) for a new kernel now, not at next boot.
-        stage "Preparing drivers for the new kernel…"
-        newest=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core | sort -V | tail -1)
-        akmods --kernels "$newest" || echo "akmods: will retry at next boot"
-    fi
-
-    if command -v flatpak >/dev/null; then
-        stage "Updating Flatpak apps…"
-        flatpak update -y --noninteractive --system || return 1
-        flatpak uninstall -y --noninteractive --unused --system || true
-    fi
-
+    base_update || return 1
+    base_drivers
+    update_flatpaks || return 1
     update_firmware
-
-    if (( ${#RPMS[@]} )); then
+    if (( ${#FILES[@]} )); then
         stage "Updating programs from GitHub…"
-        install_rpms || return 1
+        install_files || return 1
     fi
-
-    needs_restart && echo "@@ RESTART"
+    base_needs_restart && echo "@@ RESTART"
     stage "Done."
+}
+
+update_flatpaks() {
+    command -v flatpak >/dev/null || return 0
+    stage "Updating Flatpak apps…"
+    flatpak update -y --noninteractive --system || return 1
+    flatpak uninstall -y --noninteractive --unused --system || true
 }
 
 # Firmware of the computer's parts (BIOS/UEFI, SSD, dock, ...) from the vendors, through fwupd.
@@ -73,50 +63,68 @@ update_firmware() {
     return 0
 }
 
-# Only updates programs that are already installed; works on root's own copy of the files.
-install_rpms() {
-    local dir f name copies=()
-    dir=$(mktemp -d) || return 1
-    for f in "${RPMS[@]}"; do
-        [[ -f $f && $f == *.rpm ]] || { echo "skipped $f: not an .rpm file"; continue; }
-        cp -- "$f" "$dir/" || continue
-        f="$dir/$(basename -- "$f")"
-        name=$(rpm -qp --qf '%{NAME}' -- "$f" 2>/dev/null) || { echo "skipped $f: unreadable"; continue; }
-        if ! rpm -q -- "$name" >/dev/null 2>&1; then
-            echo "skipped $name: it isn't installed"; continue
+# Copies FILES to root's own folder $1, only packages of programs that are installed.
+copy_files() {
+    local f name
+    for f in "${FILES[@]}"; do
+        [[ -f $f ]] || { echo "skipped $f: not a file"; continue; }
+        cp -- "$f" "$1/" || continue
+        f="$1/$(basename -- "$f")"
+        name=$(base_file_name "$f")
+        if [[ -z $name ]]; then
+            echo "skipped $f: unreadable"; rm -f -- "$f"
+        elif ! base_installed "$name"; then
+            echo "skipped $name: it isn't installed"; rm -f -- "$f"
         fi
-        copies+=("$f")
     done
-    local rc=0
-    if (( ${#copies[@]} )); then
-        dnf -y install -- "${copies[@]}" || rc=1
-    fi
-    rm -rf -- "$dir"
+}
+
+install_files() {
+    local dir rc=0 copies
+    dir=$(mktemp -d) || return 1
+    chmod 755 "$dir"
+    copy_files "$dir"
+    shopt -s nullglob; copies=("$dir"/*); shopt -u nullglob
+    (( ${#copies[@]} )) && { base_install_files "${copies[@]}" || rc=1; }
+    rm -rf -- "${dir:?}"
     return $rc
 }
 
-RPMS=()
-if [[ ${1:-} == update && ${2:-} == --rpm ]]; then
-    RPMS=("${@:3}")
+prepare() {
+    stage "Downloading updates…"
+    rm -rf /var/lib/mcos/update/files /var/lib/mcos/update/ready
+    mkdir -p "$STATE/files"
+    base_download || return 1
+    copy_files "$STATE/files"
+    touch "$STATE/ready"
+    stage "Downloaded."
+}
+
+FILES=()
+if [[ ${2:-} == --files || ${2:-} == --rpm ]]; then
+    FILES=("${@:3}")
 fi
 
 case ${1:-} in
-    update)
-        update_all
+    update) update_all ;;
+    prepare) prepare ;;
+    shut-down | restart)
+        # a system service, so it goes on after the desktop (and this program) is closed
+        [[ $1 == restart ]] && how=reboot || how=poweroff
+        systemctl reset-failed "mcos-update-offline@$how.service" 2>/dev/null
+        systemctl start --no-block "mcos-update-offline@$how.service"
         ;;
     upgrade)
-        [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "usage: $0 upgrade FEDORA_VERSION" >&2; exit 2; }
+        [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "usage: $0 upgrade VERSION" >&2; exit 2; }
         update_all || exit 1
-        stage "Downloading the new MC-OS (Fedora $2)…"
-        dnf -y system-upgrade download --releasever="$2" || exit 1
+        stage "Downloading the new MC-OS…"
+        base_upgrade_download "$2" || exit 1
         echo "@@ RESTART-UPGRADE"
         stage "Ready. Restart to install the new MC-OS."
         ;;
-    finish-upgrade)
-        dnf -y offline reboot || dnf -y system-upgrade reboot
-        ;;
+    finish-upgrade) base_upgrade_restart ;;
     *)
-        echo "usage: $0 update [--rpm FILE...] | upgrade FEDORA_VERSION | finish-upgrade" >&2
+        sed -n '3,16s/^# \{0,1\}//p' "$0" >&2
         exit 2
         ;;
 esac

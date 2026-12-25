@@ -73,10 +73,7 @@ def open_wifi_settings():
 
 
 def live_session():
-    try:
-        return "rd.live.image" in open("/proc/cmdline").read()
-    except OSError:
-        return False
+    return subprocess.run(["/usr/libexec/mcos-base", "live"]).returncode == 0
 
 
 class AppsWindow(QDialog):

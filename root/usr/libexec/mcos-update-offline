@@ -1,0 +1,71 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: "Shut down and update". Run by mcos-update-offline@HOW.service (HOW: poweroff or
+# reboot). Closes the desktop, shows "Updating MC OS" full screen, keeps a copy of the system
+# to go back to, installs what was downloaded, then turns the computer off (or restarts it).
+# It doesn't restart first, like other systems do: the drive is encrypted, and a restart
+# would wait for the password.
+set -uo pipefail
+export LANG=C.UTF-8 HOME=/root
+. /usr/libexec/mcos-base
+. /usr/libexec/mcos-update-snapshot
+how=${1:-poweroff}
+mkdir -p "$STATE"
+exec >>/var/log/mcos-update.log 2>&1
+
+# the power button and closing the lid do nothing until it's done
+if [[ -z ${MCOS_INHIBITED:-} ]]; then
+    MCOS_INHIBITED=1 exec systemd-inhibit --what=shutdown:sleep:idle:handle-power-key:handle-suspend-key:handle-lid-switch \
+        --who="MC-OS Update" --why="Installing updates" --mode=block "$0" "$how"
+fi
+echo "=== $(date '+%F %T') updating, then $how"
+
+stage() { echo "## $*"; }
+progress() { plymouth system-update --progress="$1" 2>/dev/null || true; }
+
+systemctl stop display-manager.service
+for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do loginctl terminate-session "$s" 2>/dev/null; done
+systemctl stop getty@tty1.service 2>/dev/null
+plymouthd --mode=updates --tty=/dev/tty1
+plymouth show-splash
+progress 0
+
+if make_copy; then
+    base_fallback_prepare || echo "couldn't prepare going back in the start-up menu"
+else
+    echo "no copy of the system could be made; updating without"
+fi
+touch "$STATE/running"; sync
+
+# the package manager's own progress is 5-85 %
+export MCOS_PROGRESS=/run/mcos-update-progress
+[[ -p $MCOS_PROGRESS ]] || mkfifo "$MCOS_PROGRESS"
+( exec 9<>"$MCOS_PROGRESS"
+  while read -r p <&9; do [[ $p =~ ^[0-9]+$ ]] && progress $((5 + p * 80 / 100)); done ) &
+watcher=$!
+
+rc=0
+base_update || rc=1
+base_drivers
+kill $watcher 2>/dev/null
+rm -f /run/mcos-update-progress
+unset MCOS_PROGRESS
+progress 86
+shopt -s nullglob; files=("$STATE"/files/*); shopt -u nullglob
+if (( ${#files[@]} )); then base_install_files "${files[@]}" || rc=1; fi
+progress 92
+if command -v flatpak >/dev/null; then
+    timeout 20m flatpak update -y --noninteractive --system
+    timeout 5m flatpak uninstall -y --noninteractive --unused --system
+fi
+progress 98
+rm -rf /var/lib/mcos/update/files /var/lib/mcos/update/ready
+echo "$rc" >"$STATE/result"
+base_fallback_arm   # the next start is a trial
+touch "$STATE/trying"
+rm -f /var/lib/mcos/update/running
+progress 100
+echo "=== $(date '+%F %T') done, code $rc"
+sync
+systemctl --no-block --check-inhibitors=no "$how" || systemctl --force "$how"
+sleep 60  # hold on to the inhibitor until the computer goes

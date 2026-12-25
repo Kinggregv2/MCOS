@@ -1,0 +1,42 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS comes in editions built on different systems (Fedora, Debian, CachyOS). The rest of
+# MC-OS asks this program for everything that differs between them, so the same MC-OS
+# programs run on all of them. What each system does is in /usr/lib/mcos/bases/NAME.sh.
+#   mcos-base id                    fedora, debian or cachyos
+#   mcos-base version               the system's version number (nothing on CachyOS: it has none)
+#   mcos-base kind                  its packages: rpm, deb or arch
+#   mcos-base installed NAME        succeeds if that package is installed
+#   mcos-base package-version NAME  its version (version-release), nothing if not installed
+#   mcos-base file-name FILE        the name of the package in a package file
+#   mcos-base file-version FILE     its version (version-release)
+#   mcos-base count                 how many packages have an update (reads the network)
+# Shell scripts load it instead (. /usr/libexec/mcos-base) and use the base_* functions.
+
+if [[ -z ${MCOS_BASE:-} ]]; then
+    if command -v dnf >/dev/null; then MCOS_BASE=fedora
+    elif command -v pacman >/dev/null; then MCOS_BASE=cachyos
+    else MCOS_BASE=debian
+    fi
+fi
+# shellcheck source=/dev/null
+. "${MCOS_BASES:-/usr/lib/mcos/bases}/$MCOS_BASE.sh"
+
+# running from the USB stick, not installed
+base_live() { grep -qwE 'rd\.live\.image|boot=live|archisobasedir=[^ ]*' /proc/cmdline; }
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+set -uo pipefail
+export LC_ALL=C.UTF-8
+case ${1:-} in
+    id) echo "$MCOS_BASE" ;;
+    version) base_version ;;
+    kind) echo "$BASE_KIND" ;;
+    live) base_live ;;
+    installed) base_installed "$2" ;;
+    package-version) base_package_version "$2" ;;
+    file-name) base_file_name "$2" ;;
+    file-version) base_file_version "$2" ;;
+    count) base_count ;;
+    *) sed -n '3,14s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

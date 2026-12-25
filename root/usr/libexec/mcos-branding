@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# MC-OS branding: puts MC OS's name and logo where Fedora's are. Run as root at the ISO
+# MC-OS branding: puts MC OS's name and logo where Fedora's (or Debian's) are. Run as root at the ISO
 # build and again by mcos-core whenever a Fedora package that brings them back is updated
 # (fedora-logos, fedora-release*), so updates never bring the Fedora branding back.
 import base64
@@ -104,11 +104,13 @@ def logo_files():
             files += subprocess.run(["rpm", "-ql", package], capture_output=True, text=True).stdout.split()
         except OSError:
             pass
+    # Debian's: its swirl in desktop-base, base-files' logo
+    files += glob.glob("/usr/share/desktop-base/debian-logos/*") + glob.glob("/usr/share/pixmaps/debian-logo*")
     installer = re.compile(r"(logo|header|sidebar|topbar|banner|brand|fedora)", re.I)
     files += [f for f in glob.glob("/usr/share/anaconda/pixmaps/**/*", recursive=True) if installer.search(f)]
     files += glob.glob("/usr/share/cockpit/branding/fedora*/*")
     # icons named after Fedora or its installer, from any package ("Install to Hard Drive", ...)
-    named = re.compile(r"(fedora|anaconda|liveinst)", re.I)
+    named = re.compile(r"(fedora|anaconda|liveinst|debian)", re.I)
     for base in ("/usr/share/icons", "/usr/share/pixmaps"):
         files += [f for f in glob.glob(f"{base}/**/*", recursive=True)
                   if named.search(os.path.basename(f)) and "mcos" not in os.path.basename(f)]
@@ -121,8 +123,10 @@ def background_files():
     try:
         names = subprocess.run(["rpm", "-qa", "--qf", "%{NAME}\\n"], capture_output=True, text=True).stdout.split()
     except OSError:
-        return []
-    files = []
+        names = []
+    # Debian's wallpaper, login and lock screen pictures
+    files = glob.glob("/usr/share/desktop-base/active-theme/*/**/*", recursive=True) + \
+        glob.glob("/usr/share/wallpapers/Ceratopsian/**/*", recursive=True)
     for name in names:
         if BACKGROUND_PACKAGES.match(name):
             files += subprocess.run(["rpm", "-ql", name], capture_output=True, text=True).stdout.split()

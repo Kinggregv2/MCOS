@@ -138,7 +138,7 @@ seen() {  # seen <regex>: in the installed system's messages, without their colo
     sudo cat "$log" | sed -E 's/\x1b\[[0-9;:?]*[a-zA-Z]//g' | tr -d '\r' >"$work/plain.log"
     grep -a -q -E "$1" "$work/plain.log"
 }
-unlocked='Finished systemd-cryptsetup|Reached target cryptsetup'
+unlocked='Finished systemd-cryptsetup|Reached target cryptsetup|cryptsetup: .*: set up successfully'  # (last: Debian)
 desktop='Reached target graphical'
 login='New session .* of user .?mcos|session opened for user mcos'
 # the first start takes a while; stop waiting once the desktop session has started

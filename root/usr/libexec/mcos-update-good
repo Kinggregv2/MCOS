@@ -1,0 +1,22 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: after an update, waits until the desktop has been up for a moment, then tells the
+# start-up menu that the updated system works (else it goes back to the copy from before).
+set -uo pipefail
+. /usr/libexec/mcos-base
+seen=0
+for _ in $(seq 720); do
+    if pgrep -x 'plasmashell|gamescope|gamescope-wl' >/dev/null; then
+        if (( ++seen >= 3 )); then
+            base_fallback_disarm
+            rm -f /var/lib/mcos/update/trying
+            echo "The updated MC-OS works"
+            exit 0
+        fi
+    else
+        seen=0
+    fi
+    sleep 5
+done
+echo "The desktop hasn't started"
+exit 1

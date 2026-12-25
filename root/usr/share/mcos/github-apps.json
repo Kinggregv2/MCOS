@@ -1,7 +1,7 @@
 [
   {"name": "MC-OS", "repo": "Kinggregv2/MCOS", "rpm": "mcos-core"},
-  {"name": "Dolphin (MC-OS)", "repo": "Kinggregv2/MCOS", "rpm": "dolphin"},
-  {"name": "Dolphin libraries (MC-OS)", "repo": "Kinggregv2/MCOS", "rpm": "dolphin-libs"},
+  {"name": "Dolphin (MC-OS)", "repo": "Kinggregv2/MCOS", "rpm": "dolphin", "arch": null},
+  {"name": "Dolphin libraries (MC-OS)", "repo": "Kinggregv2/MCOS", "rpm": "dolphin-libs", "deb": "libdolphinvcs6", "arch": null},
   {"name": "MC-Browser", "repo": "Kinggregv2/MC-Browser", "rpm": "mcbrowser"},
   {"name": "MC OS Launcher", "repo": "MCOperatingSystem/MC-launcher", "rpm": "mcos-launcher"},
   {"name": "MCOS Store", "repo": "Kinggregv2/MCOS-store", "rpm": "mcos-store"},
@@ -9,5 +9,8 @@
   {"name": "MC OS Server", "repo": "MCOperatingSystem/MCOS-server", "rpm": "mcos-server"},
   {"name": "Audio Nodes", "repo": "MCOperatingSystem/Audio-nodes", "rpm": "audionodes"},
   {"name": "ArtCraft", "repo": "storytold/craft-launcher", "rpm": "artcraft-launcher",
-   "asset": "^artcraft-launcher-v?([0-9][^-]*)-linux-(?:{ARCH}|amd64)\\.rpm$"}
+   "deb_asset": "^artcraft-launcher-v?([0-9][^-]*)-linux-{ARCH}\\.deb$", "arch": null,
+   "asset": "^artcraft-launcher-v?([0-9][^-]*)-linux-(?:{ARCH}|amd64)\\.rpm$"},
+  {"name": "Discord", "link": "https://discord.com/api/download?platform=linux&format=deb", "rpm": null, "arch": null,
+   "deb": "discord", "deb_asset": "^discord-([0-9.]+)\\.deb$"}
 ]

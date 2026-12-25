@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Extract here
+Comment=Unpack a zip file into the folder it's in
+Exec=/usr/bin/mcos-extract %F
+Icon=ark
+NoDisplay=true
+MimeType=application/zip;

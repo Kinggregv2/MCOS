@@ -73,6 +73,7 @@
 
 		<!-- Apps added -->
 		<package name="gimp"/>     <!-- GIMP image editor, installed by default -->
+		<package name="ark"/>      <!-- extracts zips on double-click, see root/usr/share/applications/mcos-extract.desktop -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
 		<package name="discord" arch="x86_64"/>  <!-- Discord, from RPM Fusion nonfree; preinstalled (user asked Dec 21); Discord has no ARM version -->
 		<!-- MCBROWSER: becomes the MC-Browser package when .github/build-iso.sh finds its release -->

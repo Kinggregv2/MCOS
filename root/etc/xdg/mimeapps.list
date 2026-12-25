@@ -5,6 +5,8 @@ application/x-deb=mcos-sandbox.desktop;
 application/x-mcos-arch-package=mcos-sandbox.desktop;
 # .rpm: asks whether to install normally or sandbox it
 application/x-rpm=mcos-sandbox.desktop;
+# .zip: a double-click extracts it next to the zip (looking inside: right-click > Open With > Ark)
+application/zip=mcos-extract.desktop;org.kde.ark.desktop;
 video/mp4=org.videolan.VLC.desktop;vlc.desktop;
 video/x-matroska=org.videolan.VLC.desktop;vlc.desktop;
 video/webm=org.videolan.VLC.desktop;vlc.desktop;

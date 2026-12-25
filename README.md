@@ -34,6 +34,9 @@ MC-OS changes:
   space). The Delete key still moves to the Trash, and Empty Trash works as before.
   Dolphin is rebuilt with a small patch for this; MC-OS Update installs it from the
   `core-*` release instead of Fedora's
+- Double-clicking a .zip extracts it next to the zip (`root/usr/bin/mcos-extract`, uses Ark).
+  Loose files get their own folder and nothing is overwritten; a zip on a read-only drive goes to
+  Downloads. To look inside without extracting: right-click > Open With > Ark
 - MC OS Setup (`root/usr/bin/mcos-install`, `root/usr/libexec/mcos-install-backend`): the
   USB stick starts straight into one full-screen setup, no desktop and no boot menu:
   Welcome (language, keyboard, time zone guessed, "Change" to pick) > Wi-Fi > Minecraft

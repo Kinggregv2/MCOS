@@ -1,0 +1,16 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Double-clicking a zip runs this (root/usr/share/applications/mcos-extract.desktop):
+# Ark extracts it next to the zip. Loose files get a folder named after the zip, and
+# nothing that's already there is overwritten. Ark shows the progress, asks for the
+# password of a locked zip and says when a zip is broken.
+for zip in "$@"; do
+    if [[ -w $(dirname -- "$zip") ]]; then
+        ark --batch --autosubfolder --autodestination "$zip"
+    else
+        # A disc or a locked folder: Ark would stop without a word. Use Downloads, and show it.
+        to=$(xdg-user-dir DOWNLOAD 2>/dev/null)
+        [[ -d $to && -w $to ]] || to=$HOME
+        ark --batch --autosubfolder --opendestination --destination "$to" "$zip"
+    fi
+done

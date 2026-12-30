@@ -372,6 +372,9 @@ def handle(req, send, f):
     if do == "off":
         threading.Timer(0.3, lambda: run("systemctl", "poweroff")).start()
         return None
+    if do == "test" and os.path.exists("/etc/mcos-box-test"):  # only in the image the tests make
+        r = run("/bin/sh", input=req["script"])
+        return {"code": r.returncode, "out": r.stdout[-4000:]}
     raise RuntimeError("This box is too old for that. Update it first.")
 
 

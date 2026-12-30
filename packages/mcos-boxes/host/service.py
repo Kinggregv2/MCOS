@@ -212,7 +212,7 @@ def network(conf):
 
     def card(dev, name, mac):
         args.extend(["-netdev", f"tap,id={dev},ifname={name},script=no,downscript=no,vhost=off",
-                     "-device", f"virtio-net-pci,netdev={dev},mac={mac}"])
+                     "-device", f"virtio-net-pci,netdev={dev},mac={mac},romfile="])
 
     if conf["id"] == INTERNET:
         tap("mbox-in", "br-boxes", False)
@@ -227,7 +227,7 @@ def network(conf):
                 tap(f"mbox-w{n}", lockdown.bridge_for(name), False)
                 card(f"w{n}", f"mbox-w{n}", f"52:54:00:4d:57:{n:02x}")
         else:  # on a normal Debian: through the main system's internet, without touching it
-            args += ["-netdev", "user,id=wan", "-device", "virtio-net-pci,netdev=wan,mac=52:54:00:4d:57:ff"]
+            args += ["-netdev", "user,id=wan", "-device", "virtio-net-pci,netdev=wan,mac=52:54:00:4d:57:ff,romfile="]
             own = True
     elif conf["net"] != "none":
         name = f"mbox{conf['cid']}"

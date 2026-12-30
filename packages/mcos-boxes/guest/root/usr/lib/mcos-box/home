@@ -1,0 +1,9 @@
+#!/bin/sh
+# The second disk holds /home, so resetting the box keeps the user's files
+udevadm settle -t 10
+[ -b /dev/vdb ] || exit 0
+if [ -z "$(blkid -p -o value -s TYPE /dev/vdb)" ]; then
+    mkfs.ext4 -q -m 0 -L home /dev/vdb && mkdir -p /run/newhome && mount /dev/vdb /run/newhome &&
+        cp -a /home/. /run/newhome/ && umount /run/newhome || exit 1
+fi
+mount -o noatime,discard,nosuid,nodev /dev/vdb /home

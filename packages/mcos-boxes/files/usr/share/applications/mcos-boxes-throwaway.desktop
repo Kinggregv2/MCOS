@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Throwaway browser
+Comment=A browser in a new box that's deleted when you close it
+Exec=mcos-boxes throwaway
+Icon=internet-web-browser
+Categories=Network;WebBrowser;

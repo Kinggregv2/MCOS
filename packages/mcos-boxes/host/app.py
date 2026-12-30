@@ -1,0 +1,464 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""MC-OS Boxes: the window where boxes are made and programs are installed.
+
+    mcos-boxes                          the window
+    mcos-boxes launch BOX PROGRAM       start a program in a box
+    mcos-boxes throwaway [PROGRAM]      a new box that's deleted when its last window closes
+    mcos-boxes paste                    let the window in front paste, once
+    mcos-boxes list | create NAME [COLOUR] [normal|tor|none] | remove BOX | start BOX | stop BOX
+    mcos-boxes install BOX PROGRAM... | uninstall BOX PROGRAM... | update [BOX] | reset BOX
+    mcos-boxes no-internet on|off       take the internet away from the main system (needs a restart)
+"""
+import os
+import socket
+import sys
+import threading
+
+from common import COLOURS, INTERNET, NETS, ask
+
+NEW_BOXES = [("Personal", "blue", "normal"), ("Private", "purple", "tor"), ("Offline", "grey", "none")]
+
+
+def gui():
+    from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
+    from PyQt6.QtGui import QColor, QIcon, QPixmap
+    from PyQt6.QtWidgets import (
+        QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
+        QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget)
+
+    class Job(QObject):
+        """A request to the service in the background, with its progress and answer as signals."""
+        progress, done, failed = pyqtSignal(dict), pyqtSignal(object), pyqtSignal(str)
+        alive = set()
+
+        def __init__(self, request):
+            super().__init__()
+            Job.alive.add(self)
+            self.request = request
+
+        def start(self):
+            threading.Thread(target=self.work, daemon=True).start()
+            return self
+
+        def work(self):
+            try:
+                self.done.emit(ask(self.request, self.progress.emit))
+            except (OSError, RuntimeError, ValueError) as e:
+                self.failed.emit(str(e) if isinstance(e, RuntimeError)
+                                 else "The boxes service isn't running. Restart the computer and try again.")
+
+    def dot(colour):
+        pix = QPixmap(20, 20)
+        pix.fill(QColor(*COLOURS[colour]))
+        return QIcon(pix)
+
+    def plain(text):  # text that came from a box or the internet is never treated as HTML
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        return label
+
+    class Programs(QDialog):
+        """Debian's programs, searched on the main system in Debian's own signed list."""
+        def __init__(self, parent, box):
+            super().__init__(parent)
+            self.box = box
+            self.setWindowTitle(f"Install programs in {box['label']}")
+            self.resize(620, 560)
+            box_layout = QVBoxLayout(self)
+            self.search = QLineEdit(placeholderText="Search, for example: vlc, photo editor, office")
+            self.list = QListWidget()
+            self.list.setIconSize(self.list.iconSize() * 2)
+            self.list.itemSelectionChanged.connect(self.selected)
+            self.list.itemActivated.connect(lambda _: self.install())
+            self.about = plain("")
+            self.button = QPushButton("Install", enabled=False, clicked=self.install)
+            for w in (self.search, self.list, self.about, plain(
+                    "Got a .deb file, like Discord or Chrome? Download it with the box's own browser and double-click it."
+                    ), self.button):
+                box_layout.addWidget(w)
+            self.timer = QTimer(self, singleShot=True, interval=250)
+            self.timer.timeout.connect(self.find)
+            self.search.textChanged.connect(lambda: self.timer.start())
+            self.pool = None
+
+        def find(self):
+            import gi
+            gi.require_version("AppStream", "1.0")
+            from gi.repository import AppStream
+            if self.pool is None:
+                self.pool = AppStream.Pool()
+                self.pool.load()
+            self.list.clear()
+            text = self.search.text().strip()
+            if len(text) < 2:
+                return
+            found = self.pool.search(text)
+            found = found.as_array() if hasattr(found, "as_array") else found
+            seen = set()
+            for c in found:
+                package = c.get_pkgname()
+                if c.get_kind() != AppStream.ComponentKind.DESKTOP_APP or not package or package in seen:
+                    continue
+                seen.add(package)
+                item = QListWidgetItem(f"{c.get_name()}\n{c.get_summary() or ''}")
+                item.setData(Qt.ItemDataRole.UserRole, package)
+                icon = c.get_icon_by_size(64, 64)
+                item.setIcon(QIcon(icon.get_filename()) if icon and icon.get_filename()
+                             else QIcon.fromTheme("application-x-executable"))
+                self.list.addItem(item)
+                if len(seen) >= 60:
+                    break
+            if not seen:
+                have = os.path.isdir("/var/lib/swcatalog/yaml") and os.listdir("/var/lib/swcatalog/yaml")
+                self.about.setText("Nothing found with that name." if have else
+                                   "The list of programs hasn't been downloaded yet. Open a terminal and run: sudo apt update")
+
+        def selected(self):
+            items = self.list.selectedItems()
+            self.button.setEnabled(bool(items))
+            self.about.setText(items[0].text().replace("\n", ": ", 1) if items else "")
+
+        def install(self):
+            items = self.list.selectedItems()
+            if items:
+                self.parent().work({"do": "install", "box": self.box["id"],
+                                    "packages": [items[0].data(Qt.ItemDataRole.UserRole)]},
+                                   f"Installing {items[0].text().splitlines()[0]}…",
+                                   f"{items[0].text().splitlines()[0]} is in the menu now, as "
+                                   f"\"{items[0].text().splitlines()[0]} ({self.box['label']})\".")
+                self.accept()
+
+    class NewBox(QDialog):
+        def __init__(self, parent, box=None):
+            super().__init__(parent)
+            self.setWindowTitle("Settings" if box else "New box")
+            form = QFormLayout(self)
+            self.name = QLineEdit(box["label"] if box else "", maxLength=30, enabled=not box)
+            self.colour, self.net = QComboBox(), QComboBox()
+            for c in COLOURS:
+                self.colour.addItem(dot(c), c.capitalize(), c)
+            for k, v in NETS.items():
+                self.net.addItem(v, k)
+            self.full = QCheckBox("Its windows may fill the whole screen")
+            self.full.setToolTip("Handy for videos. A box that does this could imitate your desktop.")
+            if box:
+                self.colour.setCurrentIndex(self.colour.findData(box["colour"]))
+                self.net.setCurrentIndex(self.net.findData(box["net"]))
+                self.full.setChecked(box.get("fullscreen", False))
+            form.addRow("Name", self.name)
+            form.addRow("Colour of its windows", self.colour)
+            form.addRow("Internet", self.net)
+            if box:
+                form.addRow(self.full)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(self.accept)
+            buttons.rejected.connect(self.reject)
+            form.addRow(buttons)
+
+    class Wifi(QDialog):
+        def __init__(self, parent):
+            super().__init__(parent)
+            self.setWindowTitle("Internet")
+            self.resize(420, 420)
+            layout = QVBoxLayout(self)
+            self.status, self.list = plain("Looking for Wi-Fi…"), QListWidget()
+            self.list.itemActivated.connect(self.join)
+            layout.addWidget(self.status)
+            layout.addWidget(self.list)
+            layout.addWidget(QPushButton("Look again", clicked=self.look))
+            layout.addWidget(QPushButton("Connect", clicked=lambda: self.join(self.list.currentItem())))
+            self.look()
+
+        def look(self):
+            job = Job({"do": "wifi"})
+            job.done.connect(self.show_list)
+            job.failed.connect(self.status.setText)
+            job.start()
+
+        def show_list(self, nets):
+            self.list.clear()
+            for n in nets or []:
+                item = QListWidgetItem(QIcon.fromTheme("network-wireless-connected-100" if n["used"]
+                                                       else "network-wireless"),
+                                       f"{str(n['name'])[:40]}   {int(n['signal'])}%" + ("   connected" if n["used"] else ""))
+                item.setData(Qt.ItemDataRole.UserRole, n)
+                self.list.addItem(item)
+            self.status.setText("Double-click a network to connect." if nets else
+                                "No Wi-Fi found. With a network cable, internet works by itself.")
+
+        def join(self, item):
+            if item is None:
+                return
+            n, password = item.data(Qt.ItemDataRole.UserRole), ""
+            if n["locked"] and not n["used"]:
+                password, ok = QInputDialog.getText(self, "Wi-Fi", "Password of this network:",
+                                                    QLineEdit.EchoMode.Password)
+                if not ok:
+                    return
+            self.status.setText("Connecting…")
+            job = Job({"do": "wifi-join", "name": n["name"], "password": password})
+            job.done.connect(lambda _: self.look())
+            job.failed.connect(self.status.setText)
+            job.start()
+
+    class Window(QMainWindow):
+        def __init__(self):
+            super().__init__()
+            self.setWindowTitle("MC-OS Boxes")
+            self.resize(760, 520)
+            self.boxes, self.busy = [], False
+            page = QWidget()
+            self.setCentralWidget(page)
+            layout = QVBoxLayout(page)
+            self.warning = plain("")
+            self.warning.hide()
+            layout.addWidget(self.warning)
+            row = QHBoxLayout()
+            layout.addLayout(row)
+            self.list = QListWidget()
+            self.list.currentRowChanged.connect(self.show_box)
+            row.addWidget(self.list, 2)
+            side = QVBoxLayout()
+            row.addLayout(side, 3)
+            self.title, self.details = plain(""), plain("")
+            font = self.title.font()
+            font.setPointSizeF(font.pointSizeF() * 1.5)
+            self.title.setFont(font)
+            side.addWidget(self.title)
+            side.addWidget(self.details)
+            self.box_buttons = []
+            for text, call in (("Install programs…", self.install), ("Open its files", self.files),
+                               ("Settings…", self.settings), ("Update its programs", self.update_box),
+                               ("Turn off", self.stop), ("Reset… (keeps your files)", self.reset),
+                               ("Delete…", self.delete)):
+                b = QPushButton(text, clicked=call)
+                b.setStyleSheet("text-align: left; padding: 6px 12px;")
+                self.box_buttons.append(b)
+                side.addWidget(b)
+            side.addStretch()
+            bottom = QHBoxLayout()
+            layout.addLayout(bottom)
+            bottom.addWidget(QPushButton(QIcon.fromTheme("list-add"), "New box…", clicked=self.new))
+            bottom.addWidget(QPushButton("Throwaway browser", clicked=self.throwaway,
+                                         toolTip="A browser in a new box that's deleted when you close it"))
+            self.net_button = QPushButton(QIcon.fromTheme("network-wireless"), "Internet…",
+                                          clicked=lambda: Wifi(self).exec())
+            bottom.addWidget(self.net_button)
+            bottom.addStretch()
+            self.text, self.bar = plain(""), QProgressBar()
+            self.bar.hide()
+            layout.addWidget(self.text)
+            layout.addWidget(self.bar)
+            self.timer = QTimer(self, interval=3000)
+            self.timer.timeout.connect(self.refresh)
+            self.timer.start()
+            self.first = True
+            self.refresh()
+
+        def refresh(self):
+            job = Job({"do": "list"})
+            job.done.connect(self.show_list)
+            job.failed.connect(self.text.setText)
+            job.start()
+
+        def show_list(self, answer):
+            boxes = [b for b in answer["boxes"] if b["id"] != INTERNET]
+            self.net_button.setVisible(answer["locked"])
+            self.warning.setText(answer["problem"] or "")
+            self.warning.setVisible(bool(answer["problem"]))
+            if self.first and not boxes:
+                self.first = False
+                return self.first_boxes()
+            self.first = False
+            if boxes == self.boxes:
+                return None
+            row, self.boxes = max(0, self.list.currentRow()), boxes
+            self.list.blockSignals(True)
+            self.list.clear()
+            for b in boxes:
+                self.list.addItem(QListWidgetItem(dot(b["colour"]), b["label"] + ("  •  on" if b["running"] else "")))
+            self.list.setCurrentRow(min(row, len(boxes) - 1))
+            self.list.blockSignals(False)
+            self.show_box()
+            return None
+
+        def first_boxes(self, left=None):
+            left = list(NEW_BOXES) if left is None else left
+            if not left:
+                return self.refresh()
+            name, colour, net = left.pop(0)
+            return self.work({"do": "create", "label": name, "colour": colour, "net": net}, f"Making {name}…",
+                             "Pick a box, then press \"Install programs\". They show up in the menu.",
+                             lambda _: self.first_boxes(left))
+
+        def box(self):
+            row = self.list.currentRow()
+            return self.boxes[row] if 0 <= row < len(self.boxes) else None
+
+        def show_box(self, *_):
+            b = self.box()
+            for button in self.box_buttons:
+                button.setEnabled(bool(b) and not self.busy)
+            self.title.setText(b["label"] if b else "No boxes yet")
+            self.details.setText("" if not b else NETS[b["net"]] + (
+                f"\nInstalled: {', '.join(b['apps'])}" if b["apps"] else "\nNothing extra installed yet"))
+
+        def work(self, request, text, finished="", then=None):
+            if self.busy:
+                QMessageBox.information(self, "MC-OS Boxes", "Something else is still being done. Try again after it.")
+                return
+            self.busy = True
+            self.text.setText(text)
+            self.bar.setRange(0, 0)
+            self.bar.show()
+            self.show_box()
+            job = Job(request)
+
+            def progress(p):
+                if p.get("text"):
+                    self.text.setText(p["text"])
+                if p.get("percent") is not None:
+                    self.bar.setRange(0, 100)
+                    self.bar.setValue(int(p["percent"]))
+
+            def end(message):
+                self.busy = False
+                self.bar.hide()
+                self.text.setText(message)
+                self.show_box()
+                self.refresh()
+
+            job.progress.connect(progress)
+            job.done.connect(lambda answer: (end(finished), then and then(answer)))
+            job.failed.connect(lambda why: (end(""), QMessageBox.warning(self, "That didn't work", why)))
+            job.start()
+
+        def new(self):
+            d = NewBox(self)
+            d.colour.setCurrentIndex(len(self.boxes) % len(COLOURS))
+            if d.exec():
+                self.work({"do": "create", "label": d.name.text(), "colour": d.colour.currentData(),
+                           "net": d.net.currentData()}, "Making the box…", "The box is ready.")
+
+        def settings(self):
+            b = self.box()
+            d = NewBox(self, b)
+            if d.exec():
+                net = d.net.currentData()
+                note = "Turn the box off and on for the new internet choice." if net != b["net"] and b["running"] else ""
+                self.work({"do": "set", "box": b["id"], "colour": d.colour.currentData(), "net": net,
+                           "fullscreen": d.full.isChecked()}, "Saving…", note)
+
+        def install(self):
+            Programs(self, self.box()).exec()
+
+        def files(self):
+            self.work({"do": "launch", "box": self.box()["id"], "app": "thunar"}, "Opening…")
+
+        def update_box(self):
+            self.work({"do": "update", "box": self.box()["id"]}, "Updating…", "Everything in it is up to date.")
+
+        def stop(self):
+            self.work({"do": "stop", "box": self.box()["id"]}, "Turning it off…")
+
+        def reset(self):
+            b = self.box()
+            if QMessageBox.question(self, "Reset", f"Make {b['label']} like new? Its programs are installed again and "
+                                    "your files in it stay. Programs you installed yourself from .deb files are "
+                                    "removed.") == QMessageBox.StandardButton.Yes:
+                self.work({"do": "reset", "box": b["id"]}, "Resetting…", f"{b['label']} is like new.")
+
+        def delete(self):
+            b = self.box()
+            if QMessageBox.warning(self, "Delete", f"Delete {b['label']} with ALL its programs and files? "
+                                   "They can't be brought back.", QMessageBox.StandardButton.Yes
+                                   | QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes:
+                self.work({"do": "remove", "box": b["id"]}, "Deleting…")
+
+        def throwaway(self):
+            self.work({"do": "create", "label": free_name(self.boxes), "colour": "red", "throwaway": True},
+                      "Making a throwaway box…", "",
+                      lambda b: self.work({"do": "launch", "box": b["id"], "app": "firefox-esr"}, "Starting it…"))
+
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("mcos-boxes")
+    app.setApplicationDisplayName("MC-OS Boxes")
+    app.setDesktopFileName("mcos-boxes")
+    window = Window()
+    window.show()
+    return app.exec()
+
+
+def free_name(boxes):
+    names, n = {b["label"] for b in boxes}, 1
+    while f"Throwaway {n}" in names:
+        n += 1
+    return f"Throwaway {n}"
+
+
+def say(p):
+    if p.get("text"):
+        print(f"\r\033[K{p['text']}", end="", file=sys.stderr, flush=True)
+
+
+def tell(why):
+    """An error of a program started from the menu: there's no terminal to print it in."""
+    if sys.stderr.isatty() or not os.environ.get("WAYLAND_DISPLAY"):
+        sys.exit(f"\r\033[K{why}")
+    from PyQt6.QtWidgets import QApplication, QMessageBox
+    app = QApplication(sys.argv[:1])
+    app.setDesktopFileName("mcos-boxes")
+    QMessageBox.warning(None, "MC-OS Boxes", str(why))
+    sys.exit(1)
+
+
+def command(do, args):
+    if do == "launch":
+        ask({"do": "launch", "box": args[0], "app": args[1]}, say)
+    elif do == "throwaway":
+        box = ask({"do": "create", "label": free_name(ask({"do": "list"})["boxes"]), "colour": "red",
+                   "throwaway": True})
+        ask({"do": "launch", "box": box["id"], "app": args[0] if args else "firefox-esr"}, say)
+    elif do == "paste":
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(b"paste", f"{os.environ['XDG_RUNTIME_DIR']}/mcos-boxes/paste")
+    elif do == "list":
+        for b in ask({"do": "list"})["boxes"]:
+            print(f"{b['id']:24} {'on ' if b['running'] else 'off'}  {b['colour']:7} {NETS[b['net']]}")
+    elif do == "create":
+        box = ask({"do": "create", "label": args[0], "colour": (args[1:] or ["blue"])[0],
+                   "net": (args[2:] or ["normal"])[0]})
+        print(box["id"])
+    elif do in ("remove", "start", "stop", "reset"):
+        ask({"do": do, "box": args[0]}, say)
+    elif do in ("install", "uninstall"):
+        ask({"do": do, "box": args[0], "packages": args[1:]}, say)
+    elif do == "update":
+        for box in args or [b["id"] for b in ask({"do": "list"})["boxes"] if not b["throwaway"]]:
+            ask({"do": "update", "box": box}, say)
+    elif do == "apps":
+        for a in ask({"do": "apps", "box": args[0]}, say):
+            print(f"{a['id']:40} {a['name']}")
+    elif do == "no-internet":
+        ask({"do": "lockdown", "on": args[0] == "on"})
+        print("Restart the computer for this to start.")
+    else:
+        sys.exit(__doc__)
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(gui())
+    try:
+        command(sys.argv[1], sys.argv[2:])
+    except IndexError:
+        sys.exit(__doc__)
+    except (OSError, RuntimeError) as e:
+        tell(e if isinstance(e, RuntimeError) else "The boxes service isn't running, or you may not use it yet: "
+                                                   "log out and in once after installing MC-OS Boxes.")
+
+
+if __name__ == "__main__":
+    main()

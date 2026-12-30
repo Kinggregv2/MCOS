@@ -17,7 +17,7 @@ else
     rm -rf "$host" /tmp/libkrun /tmp/libkrunfw /tmp/krun
     mkdir -p "$host" /tmp/libkrunfw
     git clone -q --depth 1 --branch "$LIBKRUN_TAG" https://github.com/containers/libkrun.git /tmp/libkrun
-    make -C /tmp/libkrun GPU=1 SND=1 NET=1 BLK=1 PREFIX=/tmp/krun install
+    for goal in all install; do make -C /tmp/libkrun GPU=1 SND=1 NET=1 BLK=1 PREFIX=/tmp/krun $goal; done
     export PKG_CONFIG_PATH=/tmp/krun/lib64/pkgconfig:/tmp/krun/lib/pkgconfig
     curl -fsSL --retry 3 "https://github.com/containers/libkrunfw/releases/download/$LIBKRUNFW_TAG/libkrunfw-$(uname -m).tgz" |
         tar -xz -C /tmp/libkrunfw

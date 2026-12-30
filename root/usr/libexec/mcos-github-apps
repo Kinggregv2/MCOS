@@ -278,7 +278,8 @@ def file_name(path):
 
 
 def installed_version(name):
-    return base("package-version", name)
+    # without Debian's "4:" in front, which file names don't have
+    return re.sub(r"^\d+:", "", base("package-version", name))
 
 
 def still_there(app):
@@ -349,15 +350,19 @@ def newer_built_in(app):
         if m and m.group(1) != app["version"]:
             return {"tag_name": m.group(1)}, {"name": name, "browser_download_url": url}
         return None
-    release = api(f"/repos/{app['repo']}/releases/latest")
     pattern = re.compile(app["pattern"].replace("{ARCH}", ARCH) if app.get("pattern") else package_pattern(app["rpm"]))
-    for asset in release.get("assets", []):
-        # (GitHub shows a "~" in a file's name as ".")
-        m = pattern.search(asset["name"])
-        if m and asset.get("browser_download_url"):
-            # "tag_version": the file name has no version (e.g. playit_x86_64.rpm), the tag does
-            new = release.get("tag_name", "").lstrip("v") if app.get("tag_version") else m.group(1)
-            return (release, asset) if new != app["version"] else None
+    # (MC-OS's own programs come in one release per system: then it's one a little further back)
+    pages = ["/releases/latest"] + (["/releases?per_page=40"] if app["repo"] == "Kinggregv2/MCOS" else [])
+    for page in pages:
+        found = api(f"/repos/{app['repo']}{page}")
+        for release in found if isinstance(found, list) else [found]:
+            for asset in release.get("assets", []):
+                # (GitHub shows a "~" in a file's name as ".")
+                m = pattern.search(asset["name"])
+                if m and asset.get("browser_download_url"):
+                    # "tag_version": the file name has no version (e.g. playit_x86_64.rpm), the tag does
+                    new = release.get("tag_name", "").lstrip("v") if app.get("tag_version") else m.group(1)
+                    return (release, asset) if new != app["version"] else None
     return None
 
 
@@ -496,7 +501,7 @@ def update():
                 print(f"{label}: the new file isn't the same program; skipped", flush=True)
                 continue
             if not app.get("builtin"):  # (built-ins are checked against what's installed)
-                version = base("file-version", file)
+                version = re.sub(r"^\d+:", "", base("file-version", file))
                 app["pending"] = {"tag": release["tag_name"], "asset": asset["name"],
                                   "version": version, "file": file}
                 if app.get("url"):

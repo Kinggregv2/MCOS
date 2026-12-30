@@ -2,7 +2,7 @@ name: Build MC-OS ISO (Debian)
 on:
   push:
     branches: [main, "claude/**"]
-    paths: ["root/**", "editions/**", "packages/**", ".github/install-test.sh", ".github/workflows/build-debian.yml"]
+    paths: ["root/**", "editions/**", "packages/**", ".github/install-test.sh", ".github/update-test.sh", ".github/build-muvm.sh", ".github/build-dolphin-deb.sh", ".github/workflows/build-debian.yml"]
   workflow_dispatch:
 
 permissions:
@@ -107,8 +107,10 @@ jobs:
       - name: Install test (MC OS Setup into QEMU, then start the installed system)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 ovmf qemu-utils imagemagick socat xorriso >/dev/null
-          .github/install-test.sh out/*.iso install-test
+          sudo apt-get install -y -qq qemu-system-x86 ovmf qemu-utils imagemagick socat xorriso cryptsetup-bin >/dev/null
+          KEEP_DISK=disk .github/install-test.sh out/*.iso install-test
+      - name: Update test (Shut down and update; undoing an update that doesn't start)
+        run: .github/update-test.sh disk install-test
       - name: Upload the install test's screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -117,3 +119,13 @@ jobs:
           path: install-test/
           if-no-files-found: ignore
           retention-days: 30
+
+      - name: Keep MC-OS's own programs
+        if: github.ref == 'refs/heads/main'
+        run: mkdir -p own && cp mcos-repo/mcos-core_*.deb mcos-repo/dolphin_*.deb mcos-repo/libdolphinvcs*.deb own/
+      # MC-OS Update on Debian finds them there (not "latest": that's the Fedora ones)
+      - name: Publish them for MC-OS Update
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh release create "core-debian-$(date -u +%Y%m%d.%H%M)" own/*.deb --latest=false --target "$GITHUB_SHA" \
+            --title "MC-OS's own programs (Debian)" --notes "MC-OS Update installs these by itself."

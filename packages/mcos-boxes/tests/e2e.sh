@@ -100,6 +100,11 @@ check "the user's files are still there" inside bank 'grep -qx secret-file /home
 check "throwaway browser" $B throwaway
 sleep 20; shot 3-throwaway
 refuse "the browser has its own window too" inside throwaway-1 'pgrep -x Xwayland'
+if inside throwaway-1 'pgrep -x Xwayland' >/dev/null; then
+    echo "--- why not"
+    inside throwaway-1 'for p in $(pgrep -f firefox-esr); do tr "\\0" " " </proc/$p/cmdline | cut -c1-120; echo; tr "\\0" "\\n" </proc/$p/environ | grep -E "^(DISPLAY|WAYLAND|GDK|MOZ|XDG)"; done | head -n 30; journalctl --no-pager -o cat _UID=1000 | grep -iv "portal" | tail -n 30'
+    inside work 'cd /tmp; E="env HOME=/home/user XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus WAYLAND_DISPLAY=mcos-0 MOZ_ENABLE_WAYLAND=1"; runuser -u user -- $E MOZ_LOG=Widget:4,WidgetWayland:4 timeout 9 firefox-esr --no-remote 2>&1 | cut -c1-200 | head -n 40'
+fi
 check "the browser runs in it" inside throwaway-1 'pgrep -f firefox-esr'
 inside throwaway-1 'pkill -f firefox-es[r]'; sleep 25
 refuse "closing it deletes everything in it" test -e /var/lib/mcos-boxes/boxes/throwaway-1

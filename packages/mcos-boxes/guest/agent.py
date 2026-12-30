@@ -106,6 +106,10 @@ def launch(app):
         if os.path.exists(f"{RUNTIME}/mcos-ready"):
             break
         time.sleep(0.2)
+    for _ in range(40):  # so a browser's first page isn't an error
+        if config.get("net") == "none" or run("ip", "-4", "route", "show", "default").stdout:
+            break
+        time.sleep(0.2)
     # gio ends as soon as the program runs; the program itself has to stay
     r = as_user("systemd-run", "--user", "--collect", "--quiet", "--wait", "--slice=app.slice", "-pKillMode=process",
                 "gio", "launch", path)

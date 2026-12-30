@@ -143,10 +143,11 @@ refuse "a bridge that's used can't be deleted" $B bridge remove b3
 check "a bridge nobody uses can" sh -c "$(declare -f user); $B remove third && $B bridge remove b4"
 check "the others go on" inside shop 'for i in 1 2 3 4 5; do python3 -c "import urllib.request; urllib.request.urlopen(\"https://check.torproject.org/api/ip\", timeout=40)" && exit 0; sleep 5; done; exit 1'
 # a VPN: a WireGuard server on this computer, with a web page and names that only exist behind it
+cp /usr/bin/wg /usr/local/bin/wgt  # GitHub's computers don't let a program at wg's own path read these files
 key() { wg genkey | tee "/tmp/$1.key" | wg pubkey >"/tmp/$1.pub"; }; key server; key client
 ip link add wg0 type wireguard; ip netns add vs; ip link set wg0 netns vs
 v() { ip netns exec vs "$@"; }
-v wg set wg0 listen-port 51820 private-key /tmp/server.key peer "$(cat /tmp/client.pub)" allowed-ips 10.66.0.2/32
+v wgt set wg0 listen-port 51820 private-key /tmp/server.key peer "$(cat /tmp/client.pub)" allowed-ips 10.66.0.2/32
 v ip link set lo up; v ip addr add 10.66.0.1/24 dev wg0; v ip addr add 203.0.113.7/32 dev lo; v ip link set wg0 up
 cat >/tmp/vs.py <<'P'
 import http.server, socket, threading
@@ -189,7 +190,7 @@ inside internet "ip link del vpn${V#b}"
 refuse "not even when its connection is gone in the internet box" inside swede "$out"
 v ip link set wg0 up
 check "it comes back by itself" sh -c "$(declare -f inside); $(declare -f page); for i in 1 2 3 4 5 6 7 8 9 10; do page vpn.test | grep hello && exit 0; sleep 5; done; exit 1"
-[ $fails = 0 ] || inside internet 'journalctl -b --no-pager -o cat -u mcos-box-agent | tail -15; wg show | grep -v key; ip rule; ip route show table all | grep -E "vpn|unreach"; nft list table inet mcos | head -12'
+[ $fails = 0 ] || { v wg show | grep -v key; inside internet 'journalctl -b --no-pager -o cat -u mcos-box-agent | tail -15; wg show | grep -v key; ip rule; ip route show table all | grep -E "vpn|unreach"; nft list table inet mcos | head -12'; }
 # copy and paste, with real key presses
 k() { DISPLAY=:9 xdotool key --clearmodifiers "$@"; sleep 1.5; }
 cb() { user timeout 5 wl-paste -n 2>/dev/null; }

@@ -5,5 +5,5 @@ RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq 
     xvfb imagemagick procps fonts-dejavu-core libgl1-mesa-dri pulseaudio wl-clipboard xdotool \
     qemu-system-x86 qemu-utils seabios waypipe bubblewrap nftables iproute2 kmod pulseaudio-utils dbus-bin adduser \
     python3-pyqt6 python3-gi gir1.2-appstream appstream apt-config-icons qt6-wayland >/dev/null
-RUN useradd -m -u 1000 -s /bin/bash tester && systemctl mask NetworkManager systemd-networkd systemd-resolved || true
+RUN useradd -m -u 1000 -s /bin/bash -G sudo tester && systemctl mask NetworkManager systemd-networkd systemd-resolved || true
 CMD ["/sbin/init"]

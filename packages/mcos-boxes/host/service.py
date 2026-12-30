@@ -564,6 +564,10 @@ def main():
     for module in ("vhost_vsock", "tun", "bridge"):
         run("modprobe", module, check=False)
     bridges()
+    # whoever may use sudo on this computer may use the boxes
+    for who in grp.getgrnam("sudo").gr_mem:
+        if who not in grp.getgrnam("mcos-boxes").gr_mem:
+            run("adduser", "--quiet", who, "mcos-boxes", check=False)
     for conf in all_boxes():  # left over from a power cut
         if conf.get("throwaway") and not running(conf["id"]):
             shutil.rmtree(folder(conf["id"]), ignore_errors=True)

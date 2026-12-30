@@ -33,10 +33,6 @@ set -e
 [ "$1" = configure ] || exit 0
 getent passwd mcos-box >/dev/null || adduser --system --group --no-create-home --home /var/lib/mcos-boxes mcos-box
 getent group mcos-boxes >/dev/null || addgroup --system mcos-boxes
-# whoever may use sudo on this computer may use the boxes
-for u in $(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { print $1 }'); do
-    adduser --quiet "$u" mcos-boxes || true
-done
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     systemctl enable mcos-boxes.service

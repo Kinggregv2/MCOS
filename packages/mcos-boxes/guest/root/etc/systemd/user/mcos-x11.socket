@@ -1,0 +1,8 @@
+[Unit]
+Description=Screen for older programs (X11), started when one needs it
+
+[Socket]
+ListenStream=/tmp/.X11-unix/X0
+
+[Install]
+WantedBy=sockets.target

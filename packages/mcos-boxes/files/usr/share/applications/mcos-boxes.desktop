@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MC-OS Boxes
+Comment=Programs in their own virtual machines
+Exec=mcos-boxes
+Icon=computer
+Categories=System;
+Keywords=virtual;machine;security;install;programs;

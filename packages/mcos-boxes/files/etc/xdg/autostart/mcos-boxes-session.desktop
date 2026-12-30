@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=MC-OS Boxes
+Exec=/usr/bin/python3 /usr/lib/mcos-boxes/session.py
+Icon=computer
+NoDisplay=true

@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+# Right-click > "Send to another box": the desktop asks which box, this box never finds out
+import json, os, socket, sys
+for path in sys.argv[1:]:
+    if not os.path.isfile(path):
+        continue
+    with open(path, "rb") as f, socket.socket(socket.AF_VSOCK) as s:
+        size = os.fstat(f.fileno()).st_size
+        s.connect((2, 6001))
+        s.sendall(json.dumps({"event": "file", "name": os.path.basename(path), "size": size}).encode() + b"\n")
+        if s.makefile("r").readline() == "send\n":
+            left = size
+            while left and (data := f.read(min(left, 1 << 20))):
+                s.sendall(data)
+                left -= len(data)
+            s.recv(16)

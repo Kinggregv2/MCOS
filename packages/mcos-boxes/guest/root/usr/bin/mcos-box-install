@@ -1,0 +1,16 @@
+#!/bin/sh
+# Double-clicking a .deb inside a box: installs it in this box, after one question
+file=$(readlink -f "$1") || exit 1
+name=$(dpkg-deb -W --showformat='${Package} ${Version}' "$file" 2>/dev/null) ||
+    { zenity --error --no-markup --text="This isn't a working .deb file. Try downloading it again."; exit 1; }
+zenity --question --no-markup --title="Install a program" --ok-label=Install \
+    --text="Install $name in this box? It can't reach your other boxes." || exit 0
+tmp=$(mktemp -d); chmod 755 "$tmp"; cp "$file" "$tmp/program.deb"; chmod 644 "$tmp/program.deb"
+(sudo DEBIAN_FRONTEND=noninteractive sh -c "apt-get update; apt-get -y -o DPkg::Lock::Timeout=300 install $tmp/program.deb" \
+    >"$tmp/log" 2>&1; echo $? >"$tmp/result") | zenity --progress --pulsate --no-cancel --auto-close --no-markup --text="Installing $name…"
+if [ "$(cat "$tmp/result")" = 0 ]; then
+    zenity --info --no-markup --text="$name is installed. It's in the main menu now."
+else
+    zenity --error --no-markup --text="That didn't work: $(grep '^E:' "$tmp/log" | tail -n 3)"
+fi
+rm -rf "$tmp"

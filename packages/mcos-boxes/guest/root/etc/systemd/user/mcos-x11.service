@@ -1,0 +1,7 @@
+[Unit]
+Description=Screen for older programs (X11)
+
+[Service]
+Environment=WAYLAND_DISPLAY=mcos-0
+ExecStart=/usr/bin/Xwayland :0 -listenfd 3 -decorate -geometry 1280x800 -shm -nolisten tcp -noreset
+ExecStartPost=-/usr/bin/systemd-run --user --collect --quiet --unit=mcos-x11-wm --setenv=DISPLAY=:0 -p BindsTo=mcos-x11.service /usr/lib/mcos-box/x11

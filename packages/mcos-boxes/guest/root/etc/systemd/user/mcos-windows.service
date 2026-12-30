@@ -1,0 +1,10 @@
+[Unit]
+Description=Sends the box's windows to the desktop
+
+[Service]
+ExecStart=/usr/bin/waypipe --vsock --no-gpu --compress none --socket 2:6000 --display mcos-0 server -- /usr/lib/mcos-box/session
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=The box's own files, on their own disk
+DefaultDependencies=no
+After=systemd-remount-fs.service systemd-udevd.service
+Before=local-fs.target systemd-logind.service
+Conflicts=umount.target
+Before=umount.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/mcos-box/home
+ExecStop=-/usr/bin/umount /home
+
+[Install]
+WantedBy=local-fs.target

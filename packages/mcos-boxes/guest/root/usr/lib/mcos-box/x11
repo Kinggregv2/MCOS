@@ -1,0 +1,10 @@
+#!/bin/sh
+# Looks after the windows of older (X11) programs, and closes their screen once none is left
+openbox &
+sleep 20
+empty=0
+while [ $empty -lt 2 ]; do
+    if xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -q 0x; then empty=0; else empty=$((empty + 1)); fi
+    sleep 3
+done
+systemctl --user stop mcos-x11.service

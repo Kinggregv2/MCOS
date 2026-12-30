@@ -1,0 +1,5 @@
+[Default Applications]
+application/vnd.debian.binary-package=mcos-box-install.desktop
+application/x-deb=mcos-box-install.desktop
+inode/directory=thunar.desktop
+text/plain=org.xfce.mousepad.desktop

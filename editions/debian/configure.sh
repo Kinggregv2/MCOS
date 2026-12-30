@@ -91,6 +91,13 @@ printf '127.0.0.1 localhost mcos\n::1 localhost ip6-localhost ip6-loopback mcos\
 sed -i 's/^MODULES=.*/MODULES=most/' /etc/initramfs-tools/initramfs.conf
 update-initramfs -u -k all
 
+# the kernel's files in /boot are hard links into /usr here; on a computer /boot is its own
+# partition, so they can't be
+for f in /boot/*; do
+    [ -f "$f" ] && [ "$(stat -c %h "$f")" -gt 1 ] || continue
+    cp -p "$f" "$f.copy" && mv "$f.copy" "$f"
+done
+
 rm -f /usr/sbin/policy-rc.d
 apt-get clean
 : >/etc/machine-id

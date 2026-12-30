@@ -45,6 +45,9 @@ cat /var/log/mcos-update.log 2>/dev/null | tail -n 60 | sed 's/^/MCOS-LOG: /' >/
 next=/var/mcos-test/next
 [ -s $next ] || { say idle; exit 0; }
 n=$(cat $next); rm -f $next
+if [ "$n" = 2 ]; then  # can the package manager put a kernel on the separate /boot?
+    { apt-get update; apt-get -y install --reinstall "linux-image-$(uname -r)"; } >/tmp/kernel.log 2>&1 && say "kernel=ok" || { say "kernel=failed"; tail -n 20 /tmp/kernel.log >/dev/console; }
+fi
 cp /var/mcos-test/mcos-test_"$n"_all.deb /tmp/
 /usr/libexec/mcos-update-helper prepare --files /tmp/mcos-test_"$n"_all.deb >/dev/console 2>&1 || say "prepare failed"
 say "updating to $n"
@@ -117,6 +120,7 @@ expect() { plain "$1" | grep -a -E 'MCOS-TEST: version' | tail -n1 | grep -q -E 
 echo "--- a small update with \"Shut down and update\""
 prepare_step 2
 start update off 900
+plain update | grep -a -q 'MCOS-TEST: kernel=ok' || { echo "::error::a kernel couldn't be installed"; exit 1; }
 start updated 'MCOS-TEST: idle' 420
 expect updated 'version=2 desktop=yes try=off back=no'
 

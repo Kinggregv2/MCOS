@@ -9,7 +9,7 @@ bad() { echo "FAIL  $1"; fails=$((fails + 1)); }
 check() { local what=$1; shift; if "$@" >/tmp/check.log 2>&1; then ok "$what"; else bad "$what: $(tail -c 600 /tmp/check.log)"; fi; }
 refuse() { local what=$1; shift; if "$@" >/tmp/check.log 2>&1; then bad "$what: $(tail -c 300 /tmp/check.log)"; else ok "$what"; fi; }
 export XDG_RUNTIME_DIR=/run/user/1000
-user() { runuser -u tester -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+user() { runuser -u tester -- env HOME=/home/tester XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
     WAYLAND_DISPLAY=kw0 XDG_CURRENT_DESKTOP=KDE LANG=C.UTF-8 QT_QPA_PLATFORM=wayland "$@"; }
 shot() { DISPLAY=:9 import -window root "/out/$1.png" || true; }
 # a command inside a box, as an attacker with full control of it: through its own agent's box
@@ -52,6 +52,9 @@ check "internet works in a box" inside work 'for i in $(seq 20); do getent hosts
 check "open its text editor" $B launch work org.xfce.mousepad
 sleep 6; shot 1-one-window
 check "and it stays open" inside work 'pgrep -x mousepad'
+refuse "in its own window, not the one for older programs" inside work 'pgrep -x Xwayland'
+inside work 'tr "\\0" "\\n" </proc/$(pgrep -x mousepad)/environ | grep -E "DISPLAY|GDK"; journalctl --no-pager _UID=1000 | tail -n 25'
+inside work 'cd /tmp; runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=mcos-0 GDK_BACKEND=wayland WAYLAND_DEBUG=1 timeout 4 mousepad --disable-server 2>&1 | grep -v "wl_registry.*global\|wl_buffer\|frame" | head -n 30'
 t=$SECONDS
 check "install a program (galculator)" $B install work galculator
 echo "      took $((SECONDS - t)) s"
@@ -97,6 +100,7 @@ check "the user's files are still there" inside bank 'grep -qx secret-file /home
 
 check "throwaway browser" $B throwaway
 sleep 20; shot 3-throwaway
+refuse "the browser has its own window too" inside throwaway-1 'pgrep -x Xwayland'
 check "the browser runs in it" inside throwaway-1 'pgrep -f firefox-esr'
 inside throwaway-1 'pkill -f firefox-es[r]'; sleep 25
 refuse "closing it deletes everything in it" test -e /var/lib/mcos-boxes/boxes/throwaway-1

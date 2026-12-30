@@ -9,7 +9,7 @@ rm -rf "$work"; mkdir -p "$work"
 packages="linux-image-amd64 systemd-sysv systemd-timesyncd udev dbus dbus-user-session libpam-systemd sudo apt-utils
  ca-certificates debian-archive-keyring unattended-upgrades locales iproute2 procps less socat
  waypipe xwayland openbox foot thunar mousepad zenity firefox-esr xdg-utils xdg-desktop-portal-gtk desktop-file-utils
- shared-mime-info libgtk-3-bin python3 python3-gi gir1.2-gtk-3.0 librsvg2-common adwaita-icon-theme dconf-gsettings-backend
+ shared-mime-info libgtk-3-bin libglib2.0-bin x11-utils python3 python3-gi gir1.2-gtk-3.0 librsvg2-common adwaita-icon-theme dconf-gsettings-backend
  pipewire pipewire-pulse wireplumber pulseaudio-utils fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core
  network-manager wpasupplicant wireless-regdb nftables dnsmasq tor
  firmware-iwlwifi firmware-realtek firmware-atheros firmware-mediatek firmware-brcm80211 firmware-misc-nonfree"

@@ -152,7 +152,8 @@ def turn_on():
     write(APT, 'Acquire::http::Proxy "http://127.0.0.1:3142";\nAcquire::https::Proxy "http://127.0.0.1:3142";\n')
     run("systemctl", "mask", *NETWORKING)
     write(FLAG, "The main system has no internet; MC-OS Boxes' internet box has the network card.\n")
-    run("update-grub")
+    if shutil.which("update-grub"):
+        run("update-grub")
 
 
 def turn_off():
@@ -160,4 +161,5 @@ def turn_off():
         if os.path.exists(f):
             os.unlink(f)
     run("systemctl", "unmask", *NETWORKING)
-    run("update-grub")
+    if shutil.which("update-grub"):
+        run("update-grub")

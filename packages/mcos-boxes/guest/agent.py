@@ -20,7 +20,6 @@ AGENT_PORT, PROXY_PORT, BOX_APT_PORT, EVENTS_PORT = 5000, 5001, 5002, 6001
 USER = "user"
 WHO = pwd.getpwnam(USER)
 RUNTIME = f"/run/user/{WHO.pw_uid}"
-DISPLAY = "mcos-0"
 FOLDERS = ["/usr/local/share/applications", "/usr/share/applications", "/var/lib/flatpak/exports/share/applications",
            f"{WHO.pw_dir}/.local/share/applications"]
 # what a Debian system may download from through the internet box's proxy
@@ -99,13 +98,17 @@ def apps():
 
 
 def launch(app):
+    path = next((f for d in FOLDERS for f in glob.glob(f"{d}/**/*.desktop", recursive=True)
+                 if os.path.relpath(f, d).replace("/", "-") == f"{app}.desktop"), None)
+    if path is None:
+        raise RuntimeError("That program isn't installed in this box any more.")
     for _ in range(150):  # just started: the user's session may still be on its way
-        if os.path.exists(f"{RUNTIME}/{DISPLAY}"):
+        if os.path.exists(f"{RUNTIME}/mcos-ready"):
             break
         time.sleep(0.2)
-    # gtk-launch ends as soon as the program runs; the program itself has to stay
+    # gio ends as soon as the program runs; the program itself has to stay
     r = as_user("systemd-run", "--user", "--collect", "--quiet", "--wait", "--slice=app.slice", "-pKillMode=process",
-                "gtk-launch", f"{app}.desktop")
+                "gio", "launch", path)
     if r.returncode:
         raise RuntimeError(f"The program didn't start: {r.stdout.strip()[-300:]}")
 

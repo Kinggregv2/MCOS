@@ -125,8 +125,20 @@ base_fallback_prepare() {
     update-grub || return 1
     grep -q mcos-before-update /boot/grub/grub.cfg && base_fallback_arm
 }
-base_fallback_arm() { grub-editenv /boot/grub/grubenv set mcos_try=1; }
-base_fallback_disarm() { grub-editenv /boot/grub/grubenv unset mcos_try; }
+base_fallback_arm() { _grubenv set mcos_try=1; }
+base_fallback_disarm() { _grubenv unset mcos_try; }
+# GRUB writes its count straight into the file's place on the drive, and doesn't know what the
+# file system still had to finish after the plug was pulled. So the file must never move:
+# grub-editenv works on a copy, which then goes over the same place.
+_grubenv() {
+    local env=/boot/grub/grubenv copy
+    [[ $(stat -c %s $env 2>/dev/null) == 1024 ]] || { grub-editenv $env create && sync; }
+    copy=$(mktemp) && cp $env "$copy" && grub-editenv "$copy" "$@" &&
+        dd if="$copy" of=$env conv=notrunc,fsync status=none
+    local rc=$?
+    rm -f "${copy:?}"
+    return $rc
+}
 # base_fallback_restore NEWROOT: the start-up files fit the system in NEWROOT again
 base_fallback_restore() {
     local new=$1 k d rc=0

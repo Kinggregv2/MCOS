@@ -46,6 +46,8 @@ next=/var/mcos-test/next
 [ -s $next ] || { say idle; exit 0; }
 n=$(cat $next); rm -f $next
 if [ "$n" = 2 ]; then  # can the package manager put a kernel on the separate /boot?
+    /usr/libexec/mcos-sandbox/muvm --help >/tmp/muvm.log 2>&1 && say "sandbox launcher=ok" || { say "sandbox launcher=failed"; cat /tmp/muvm.log >/dev/console; }
+    say "secure delete=$(grep -l mcos-secure-delete /usr/lib/*/libdolphinprivate.so.6 /usr/bin/dolphin 2>/dev/null | wc -l) dolphin=$(dpkg-query -W -f '${Version}' dolphin)"
     { apt-get update; apt-get -y install --reinstall "linux-image-$(uname -r)"; } >/tmp/kernel.log 2>&1 && say "kernel=ok" || { say "kernel=failed"; tail -n 20 /tmp/kernel.log >/dev/console; }
 fi
 cp /var/mcos-test/mcos-test_"$n"_all.deb /tmp/
@@ -85,7 +87,8 @@ shot() {
     qmp "$1" "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$work/s.ppm\"}}\\n"; sleep 1
     sudo convert "$work/s.ppm" "$out/$2.png" 2>/dev/null && echo "saved $2.png" || true
 }
-plain() { sudo cat "$out/$1.log" | sed -E 's/\x1b\[[0-9;:?]*[a-zA-Z]//g' | tr -d '\r'; }
+plain() { sudo sed -E 's/\x1b\[[0-9;:?]*[a-zA-Z]//g; s/\r//g' "$out/$1.log" >"$work/plain" 2>/dev/null || true; cat "$work/plain"; }
+has() { plain "$1" >/dev/null; grep -a -q -E "$2" "$work/plain"; }  # (no pipe: grep -q would break it)
 
 # start NAME WAIT-FOR SECONDS: starts the computer, unlocks it every time it asks, until the
 # messages have WAIT-FOR ("off": until it turns itself off), then pulls the plug
@@ -103,7 +106,7 @@ start() {
         asks=$(plain "$name" | grep -a -c 'Linux version' || true)
         if (( asks > unlocks )); then sleep $((20 * slow)); type_password "$sock"; unlocks=$asks; fi
         (( t % 30 )) || shot "$sock" "$name-$(printf %03d $t)s"
-        if [[ $want != off ]] && plain "$name" | grep -a -q -E "$want"; then rc=0; break; fi
+        if [[ $want != off ]] && has "$name" "$want"; then rc=0; break; fi
     done
     sudo kill "$(sudo cat "$work/$name.pid" 2>/dev/null)" 2>/dev/null || true
     wait $pid 2>/dev/null || true
@@ -120,7 +123,7 @@ expect() { plain "$1" | grep -a -E 'MCOS-TEST: version' | tail -n1 | grep -q -E 
 echo "--- a small update with \"Shut down and update\""
 prepare_step 2
 start update off 900
-plain update | grep -a -q 'MCOS-TEST: kernel=ok' || { echo "::error::a kernel couldn't be installed"; exit 1; }
+has update 'MCOS-TEST: kernel=ok' || { echo "::error::a kernel couldn't be installed"; exit 1; }
 start updated 'MCOS-TEST: idle' 420
 expect updated 'version=2 desktop=yes try=off back=no'
 

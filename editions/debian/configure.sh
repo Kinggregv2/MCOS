@@ -71,6 +71,8 @@ systemctl enable NetworkManager.service bluetooth.service cups.socket fstrim.tim
     mcos-update-recover.service mcos-update-good.service
 # NetworkManager looks after the network; tor only runs for sandboxed apps that ask for it
 systemctl disable systemd-networkd.service systemd-networkd-wait-online.service networking.service 2>/dev/null || true
+# (rewrites GRUB's file at every start; the count of starts after an update lives there)
+systemctl mask grub-common.service
 systemctl --global enable mcos-minecraft-updater.service
 
 # --- the USB stick starts straight into MC OS Setup (/usr/bin/mcos-install) instead of a

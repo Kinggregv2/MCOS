@@ -67,5 +67,6 @@ rm -f /var/lib/mcos/update/running
 progress 100
 echo "=== $(date '+%F %T') done, code $rc"
 sync
-systemctl --no-block --check-inhibitors=no "$how" || systemctl --force "$how"
+# (not through logind, which this program told to hold on)
+systemctl --no-block --job-mode=replace-irreversibly start "$how.target" || systemctl --force "$how"
 sleep 60  # hold on to the inhibitor until the computer goes

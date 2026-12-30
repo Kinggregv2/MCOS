@@ -160,6 +160,7 @@ class UpdateDialog(QDialog):
             return self.accept()
         if self.user_steps:
             program, step_args = self.user_steps.pop(0)
+            print("$", program, *step_args, flush=True)
             self.proc.start(program, step_args)
         else:
             self.run_helper()
@@ -187,6 +188,7 @@ class UpdateDialog(QDialog):
 
     def read_output(self):
         for line in bytes(self.proc.readAllStandardOutput()).decode(errors="replace").splitlines():
+            print(line, flush=True)  # into the journal, to see later what went wrong
             if line.startswith("## "):          # stage name from the helper
                 self.status.setText(line[3:])
             elif line == "@@ RESTART":           # helper says a restart is needed
@@ -199,6 +201,7 @@ class UpdateDialog(QDialog):
                 self.log.appendPlainText(line)
 
     def done_running(self, code, _status):
+        print(f"finished with code {code}", flush=True)
         self.bar.setRange(0, 1); self.bar.setValue(1)
         if self.cancelled:
             return self.accept()

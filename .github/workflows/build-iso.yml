@@ -223,7 +223,14 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ${{ matrix.arch == 'aarch64' && 'qemu-system-arm qemu-efi-aarch64' || 'qemu-system-x86 ovmf' }} qemu-utils imagemagick socat xorriso cpio >/dev/null
-          .github/install-test.sh iso/*.iso install-test
+          KEEP_DISK=${{ matrix.arch == 'x86_64' && 'disk' || '' }} .github/install-test.sh iso/*.iso install-test
+      - name: Update test with the current files
+        if: matrix.arch == 'x86_64'
+        env:
+          MCOS_CURRENT: 1
+        run: |
+          sudo apt-get install -y -qq cryptsetup-bin rpm createrepo-c attr >/dev/null
+          .github/update-test.sh disk install-test fedora
       - uses: actions/upload-artifact@v4
         if: always()
         with:

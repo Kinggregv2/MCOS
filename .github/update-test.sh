@@ -5,6 +5,8 @@
 #      installed, and the computer comes back by itself (the drive's password is typed again)
 #   2. Debian: an update that breaks the desktop: after two failed starts MC OS goes back by itself
 # The test's own parts are put on the virtual drive from outside (its password is "mcos-test").
+# With MCOS_CURRENT=1, MC-OS's own files in root/usr replace the installed ones first: tests a
+# change on an ISO that's already built.
 # Usage: update-test.sh <disk-dir> <out-dir> [debian|fedora]
 set -euo pipefail
 disk=$(realpath "$1") out=$2
@@ -117,6 +119,14 @@ prepare_step() {  # prepare_step VERSION: the next start updates to it
         printf '[mcos-test]\nname=test\nbaseurl=file:///var/mcos-test/repo\ngpgcheck=0\nmetadata_expire=0\n' | sudo tee "$mnt/etc/yum.repos.d/mcos-test.repo" >/dev/null
         label system_conf_t "$mnt/etc/yum.repos.d/mcos-test.repo"
     fi
+    if [[ ${MCOS_CURRENT:-} ]]; then  # (written into the files there, which keeps their SELinux labels)
+        (cd "$(dirname "$0")/../root" && find usr -type f -print0) | while IFS= read -r -d '' f; do
+            new=0; sudo test -e "$mnt/$f" || new=1
+            sudo mkdir -p "$(dirname "$mnt/$f")"
+            sudo cp "$(dirname "$0")/../root/$f" "$mnt/$f"
+            (( ! new )) || label "$([[ $f == */bin/* || $f == */libexec/* ]] && echo bin_t || echo usr_t)" "$mnt/$f"
+        done
+    fi
     # the released MC-OS programs would replace the ones being tested
     grep -q api.github.com "$mnt/etc/hosts" || echo '0.0.0.0 api.github.com' | sudo tee -a "$mnt/etc/hosts" >/dev/null
     # as after the first login: no first update, no app picker in the way
@@ -171,7 +181,10 @@ start() {
     plain "$name" | grep -a -E 'MCOS-(TEST|LOG)' | cut -c1-250 || true
     if (( rc )); then
         echo "::error::$name: didn't get to \"$want\""
-        plain "$name" | tail -n 60 | cut -c1-250
+        echo "--- MC-OS Update's own lines"
+        plain "$name" | grep -a -E 'mcos-update|python3\[|pkexec|polkit|dnf5?\[|avc:|denied' | tail -n 120 | cut -c1-250
+        echo "--- last lines"
+        plain "$name" | tail -n 25 | cut -c1-250
         exit 1
     fi
 }

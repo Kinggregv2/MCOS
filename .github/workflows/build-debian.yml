@@ -129,3 +129,10 @@ jobs:
         run: |
           gh release create "core-debian-$(date -u +%Y%m%d.%H%M)" own/*.deb --latest=false --target "$GITHUB_SHA" \
             --title "MC-OS's own programs (Debian)" --notes "MC-OS Update installs these by itself."
+
+      # for everyone, without signing in; MCOS Media Writer downloads it from there
+      - name: Publish the ISO
+        if: github.ref == 'refs/heads/main'
+        run: |
+          rm -rf disk
+          .github/publish-iso.sh debian x86_64 out/*.iso "MC OS (Debian)"

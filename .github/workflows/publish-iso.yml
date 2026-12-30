@@ -1,0 +1,42 @@
+name: Publish an earlier ISO
+# Puts the ISO of an earlier run (that passed its tests) up for download, without building it again
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "The run that made it (its number)"
+        required: true
+      artifact:
+        description: "Its artifact, e.g. mc-os-iso or mc-os-debian-iso"
+        required: true
+      edition:
+        description: "fedora, debian or secure"
+        required: true
+      arch:
+        description: "x86_64 or aarch64"
+        default: x86_64
+      name:
+        description: "Its name in MCOS Media Writer, e.g. MC OS (Debian)"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact }}
+          path: iso
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          EDITION: ${{ inputs.edition }}
+          ARCH: ${{ inputs.arch }}
+          NAME: ${{ inputs.name }}
+        run: .github/publish-iso.sh "$EDITION" "$ARCH" iso/*.iso "$NAME"

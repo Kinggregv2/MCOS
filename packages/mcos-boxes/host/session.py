@@ -68,7 +68,6 @@ class Windows:
              "--setenv", "XDG_RUNTIME_DIR", "/box", "--setenv", "WAYLAND_DISPLAY", "screen",
              "--setenv", "PATH", "/usr/bin",
              "waypipe", "--no-gpu", "--compress", "none", "--socket", "/box/pipe", "client"])
-        self.wait(f"{self.dir}/pipe")
 
     @staticmethod
     def wait(path):
@@ -82,9 +81,15 @@ class Windows:
         return self.filter.poll() is None and self.waypipe.poll() is None
 
     def connect(self):
-        s = socket.socket(socket.AF_UNIX)
-        s.connect(f"{self.dir}/pipe")
-        return s
+        for _ in range(200):
+            s = socket.socket(socket.AF_UNIX)
+            try:
+                s.connect(f"{self.dir}/pipe")
+                return s
+            except (FileNotFoundError, ConnectionRefusedError):  # just started: not listening yet
+                s.close()
+                time.sleep(0.05)
+        raise RuntimeError("waypipe didn't start")
 
     def close(self):
         for p in (self.waypipe, self.filter):
@@ -140,8 +145,8 @@ def title_bars(boxes):
         with open(path + ".new", "w", encoding="utf-8") as f:
             c.write(f, space_around_delimiters=False)
         os.replace(path + ".new", path)
-        subprocess.run(["dbus-send", "--session", "--dest=org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure"],
-                       check=False)
+        subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure"],
+                       check=False, stdout=subprocess.DEVNULL, timeout=20)  # without the reply it may not arrive
 
 
 def entry(**keys):
@@ -227,7 +232,11 @@ class Session(QObject):
         def loop():
             while True:
                 conn, peer = s.accept()
-                box = self.who(peer[0])
+                try:
+                    box = self.who(peer[0])
+                except (OSError, RuntimeError, ValueError, KeyError) as e:
+                    print("who:", e, file=sys.stderr)
+                    box = None
                 if box is None:
                     conn.close()
                     continue

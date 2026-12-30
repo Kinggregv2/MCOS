@@ -476,14 +476,13 @@ def desktop_socket():
 def main():
     path, box, name = sys.argv[1:4]
     fullscreen = "--fullscreen" in sys.argv[4:]
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
+    if os.path.exists(path + ".new"):
+        os.unlink(path + ".new")
     listener = socket.socket(socket.AF_UNIX)
-    listener.bind(path)
-    os.chmod(path, 0o600)
+    listener.bind(path + ".new")
+    os.chmod(path + ".new", 0o600)
     listener.listen(32)
+    os.replace(path + ".new", path)  # it only appears once it's ready
     children = set()
 
     def on_paste(*_):

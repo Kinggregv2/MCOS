@@ -53,8 +53,6 @@ check "open its text editor" $B launch work org.xfce.mousepad
 sleep 6; shot 1-one-window
 check "and it stays open" inside work 'pgrep -x mousepad'
 refuse "in its own window, not the one for older programs" inside work 'pgrep -x Xwayland'
-inside work 'tr "\\0" "\\n" </proc/$(pgrep -x mousepad)/environ | grep -E "DISPLAY|GDK"; journalctl --no-pager _UID=1000 | tail -n 25'
-inside work 'cd /tmp; runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=mcos-0 GDK_BACKEND=wayland WAYLAND_DEBUG=1 timeout 4 mousepad --disable-server 2>&1 | grep -v "wl_registry.*global\|wl_buffer\|frame" | head -n 30'
 t=$SECONDS
 check "install a program (galculator)" $B install work galculator
 echo "      took $((SECONDS - t)) s"
@@ -65,6 +63,7 @@ check "open it" $B launch work galculator
 check "start the second box" $B start bank
 check "open a program in it" $B launch bank thunar
 sleep 8; shot 2-two-boxes
+check "the title bar has the box's colour (green)" sh -c 'convert /out/2-two-boxes.png -fill black +opaque "rgb(38,124,52)" -format "%[fx:mean>0.002?1:0]" info: | grep -qx 1'
 check "galculator runs" inside work 'pgrep -x galculator'
 check "thunar runs" inside bank 'pgrep -ix thunar'
 check "install in a box without internet" $B install vault gnome-mines

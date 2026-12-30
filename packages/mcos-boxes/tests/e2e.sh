@@ -161,11 +161,17 @@ shot 6-terminal
 mkdir -p /tmp/fast; chmod 777 /tmp/fast
 runuser -u tester -- python3 /tests/frames.py desktop /tmp/fast/d & sleep 1
 runuser -u tester -- env XDG_RUNTIME_DIR=/tmp/fast WAYLAND_DISPLAY=d python3 /tests/frames.py hub 6050 /dev/shm/mcos-boxes/work >/dev/null & sleep 1
-inside work "echo $(base64 -w0 /tests/frames.py) | base64 -d >/tmp/frames.py
-U='runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus'
-\$U systemctl --user stop mcos-windows
-\$U MCOS_PORT=6050 timeout 40 python3 /usr/lib/mcos-box/screen.py fast >/tmp/screen.log 2>&1 & sleep 2
-for s in '1920 1080' '2560 1440' '3840 2160'; do \$U WAYLAND_DISPLAY=fast timeout 12 python3 /tmp/frames.py window \$s 4; done; cat /tmp/screen.log" | tee /tmp/fps | sed 's/^/      /'
+cat >/tmp/fps.sh <<'P'
+U="runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"
+date +%T; timeout 20 $U systemctl --user stop mcos-windows; date +%T
+$U MCOS_PORT=6050 timeout -k 2 60 python3 /usr/lib/mcos-box/screen.py fast &
+sleep 2
+for s in "1920 1080" "2560 1440" "3840 2160"; do $U WAYLAND_DISPLAY=fast timeout -k 2 15 python3 /tmp/frames.py window $s 4; done
+date +%T; echo over
+P
+inside work "echo $(base64 -w0 /tests/frames.py) | base64 -d >/tmp/frames.py; echo $(base64 -w0 /tmp/fps.sh) | base64 -d >/tmp/fps.sh; systemd-run -q --collect sh -c 'exec bash -x /tmp/fps.sh >/tmp/fps.log 2>&1 </dev/null'"
+for _ in $(seq 40); do inside work 'cat /tmp/fps.log' >/tmp/fps 2>&1; grep -qx over /tmp/fps && break; sleep 2; done
+sed 's/^/      /' /tmp/fps; grep -qx over /tmp/fps || inside work 'ps -eo pid,stat,wchan:30,etime,args | tail -25; dmesg | tail -5'
 check "4K windows reach 60 frames per second" sh -c 'n=$(sed -n "s/^3840x2160: \([0-9]*\) .*/\1/p" /tmp/fps); [ "${n:-0}" -ge 60 ]'
 check "delete a box" $B remove work
 refuse "its programs are gone from the menu" sh -c 'sleep 6; ls /home/tester/.local/share/applications/mcos.box.work.*'

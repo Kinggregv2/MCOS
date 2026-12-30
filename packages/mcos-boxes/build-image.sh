@@ -44,7 +44,13 @@ apt-get clean; rm -rf /var/lib/apt/lists/*
 for f in openbox foot-server footclient thunar-settings thunar-bulk-rename xfce4-about org.xfce.mousepad-settings; do
     [ ! -f "$s/usr/share/applications/$f.desktop" ] || echo "NoDisplay=true" >>"$s/usr/share/applications/$f.desktop"
 done
-[ -z "${MCOS_BOX_TEST:-}" ] || touch "$s/etc/mcos-box-test"  # lets the tests look inside
+if [ -n "${MCOS_BOX_TEST:-}" ]; then  # only for tests/: lets them look inside, and use this image as a whole computer
+    touch "$s/etc/mcos-box-test"
+    printf '%s\n' '[Unit]' 'ConditionPathExists=/dev/disk/by-label/NESTED' 'After=dbus.service NetworkManager.service' '[Service]' \
+        'ExecStartPre=/bin/mount /dev/disk/by-label/NESTED /mnt' 'ExecStart=/bin/bash /mnt/run.sh' \
+        '[Install]' 'WantedBy=multi-user.target' >"$s/etc/systemd/system/mcos-test.service"
+    chroot "$s" systemctl -q enable mcos-test
+fi
 echo '/dev/vda / ext4 rw,noatime,discard,errors=remount-ro 0 1' >"$s/etc/fstab"
 echo box >"$s/etc/hostname"; printf '127.0.0.1 localhost\n127.0.1.1 box\n::1 localhost ip6-localhost\n' >"$s/etc/hosts"
 rm -f "$s/etc/resolv.conf"
@@ -58,6 +64,7 @@ LABEL box
   INITRD /initrd.img
   APPEND root=/dev/vda rw console=ttyS0 quiet systemd.show_status=0 panic=5
 C
+[ -z "${MCOS_BOX_TEST:-}" ] || sed -i 's/APPEND/& intel_iommu=on/' "$s/boot/extlinux/extlinux.conf"
 cp /usr/lib/syslinux/modules/bios/ldlinux.c32 "$s/boot/extlinux/"
 # the whole disk is one file system, so there are no partitions to look after; 200 GB, but only
 # what's used takes up space

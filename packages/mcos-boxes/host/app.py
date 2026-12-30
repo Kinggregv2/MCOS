@@ -81,7 +81,7 @@ def gui():
             self.timer = QTimer(self, singleShot=True, interval=250)
             self.timer.timeout.connect(self.find)
             self.search.textChanged.connect(lambda: self.timer.start())
-            self.pool = None
+            self.pool, self.asked = None, False
 
         def find(self):
             import gi
@@ -110,10 +110,24 @@ def gui():
                 self.list.addItem(item)
                 if len(seen) >= 60:
                     break
-            if not seen:
-                have = os.path.isdir("/var/lib/swcatalog/yaml") and os.listdir("/var/lib/swcatalog/yaml")
-                self.about.setText("Nothing found with that name." if have else
-                                   "The list of programs hasn't been downloaded yet. Open a terminal and run: sudo apt update")
+            if seen:
+                return
+            if os.path.isdir("/var/lib/swcatalog/yaml") and os.listdir("/var/lib/swcatalog/yaml"):
+                self.about.setText("Nothing found with that name.")
+            elif not self.asked:  # first time: get the list, then search again
+                self.asked = True
+                self.about.setText("Downloading Debian's list of programs, this takes a minute…")
+                job = Job({"do": "programs"})
+                job.done.connect(self.again)
+                job.failed.connect(lambda _: self.about.setText(
+                    "Couldn't download the list of programs. Check the internet, then search again."))
+                job.failed.connect(lambda _: setattr(self, "asked", False))
+                job.start()
+
+        def again(self, _=None):
+            self.pool = None
+            self.about.setText("")
+            self.find()
 
         def selected(self):
             items = self.list.selectedItems()

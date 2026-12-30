@@ -419,6 +419,11 @@ def handle(req, progress, conn):
             conf["apps"] = sorted(set(conf["apps"]) - set(names) | (set(names) if do == "install" else set()))
             save(conf)
         return out
+    if do == "programs":  # Debian's list of programs, for the search
+        if progress:
+            progress({"text": "Downloading Debian's list of programs…"})
+        run("apt-get", "-q", "-oDPkg::Lock::Timeout=120", "update")
+        return None
     if do == "update":
         return with_packages(box, {"do": "update"}, progress)
     if do == "reset":

@@ -6,4 +6,5 @@ if [ -z "$(blkid -p -o value -s TYPE /dev/vdb)" ]; then
     mkfs.ext4 -q -m 0 -L home /dev/vdb && mkdir -p /run/newhome && mount /dev/vdb /run/newhome &&
         cp -a /home/. /run/newhome/ && umount /run/newhome || exit 1
 fi
+[ "$(blkid -p -o value -s LABEL /dev/vdb)" = home ] || exit 0
 mount -o noatime,discard,nosuid,nodev /dev/vdb /home

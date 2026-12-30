@@ -37,18 +37,24 @@ jobs:
             sudo docker run --rm -v "$PWD:/src" debian:trixie bash -c "apt-get update -qq; apt-get install -y -qq python3 \
               libwayland-dev wayland-protocols >/dev/null; /src/packages/mcos-boxes/build-debs.sh /src/$d"
           done
-          sudo rm -f out/base.qcow2 test/base.qcow2; ls -lh out test
+          sudo rm -f out/base.qcow2; ls -lh out test
       - name: Try it with real boxes
         run: |
           mkdir -p results; chmod 777 results
-          docker run -d --name t --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup --tmpfs /run --tmpfs /tmp:exec \
+          docker run -d --name boxes --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup --tmpfs /run --tmpfs /tmp:exec \
             -v "$PWD/test:/debs:ro" -v "$PWD/results:/out" -v /mnt/work:/var/lib/mcos-boxes \
             -v "$PWD/packages/mcos-boxes/tests:/tests:ro" boxes-test
           sleep 4
-          timeout 1500 docker exec t /tests/e2e.sh || true
+          timeout 1500 docker exec boxes /tests/e2e.sh || true
           echo "--- session"; tail -n 40 results/session.log || true
           echo "--- service"; grep -E 'python3|mcos-box' results/journal.log | tail -n 60 || true
           [ "$(cat results/result)" = 0 ]
+      - name: The main system really has no internet
+        if: always()
+        run: |
+          docker rm -f boxes || true
+          docker run --rm --privileged -v "$PWD/test:/debs:ro" -v "$PWD/results:/out" -v /mnt/work:/tmp \
+            -v "$PWD/packages/mcos-boxes/tests:/tests:ro" boxes-test /tests/nointernet.sh /debs /out
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: boxes-test, path: results, if-no-files-found: ignore}

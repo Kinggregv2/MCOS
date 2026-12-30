@@ -55,6 +55,7 @@ cat >"$top/DEBIAN/postinst" <<'POST'
 update-mime-database /usr/share/mime >/dev/null 2>&1 || :
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || :
 systemctl --global enable mcos-minecraft-updater.service >/dev/null 2>&1 || :
+systemctl enable mcos-update-recover.service mcos-update-good.service >/dev/null 2>&1 || :
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
     # faster downloads: now, not at next start

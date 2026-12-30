@@ -64,7 +64,8 @@ plymouth-set-default-theme mcos
 /usr/libexec/mcos-branding
 
 # --- services
-systemctl enable NetworkManager.service bluetooth.service cups.socket fstrim.timer mcos-nvidia-setup.service
+systemctl enable NetworkManager.service bluetooth.service cups.socket fstrim.timer mcos-nvidia-setup.service \
+    mcos-update-recover.service mcos-update-good.service
 # NetworkManager looks after the network; tor only runs for sandboxed apps that ask for it
 systemctl disable systemd-networkd.service systemd-networkd-wait-online.service networking.service 2>/dev/null || true
 systemctl --global enable mcos-minecraft-updater.service

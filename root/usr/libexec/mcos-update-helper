@@ -14,7 +14,7 @@
 #   finish-upgrade   restart into the downloaded upgrade
 # Lines starting "## " name the current stage; "@@ RESTART" / "@@ RESTART-UPGRADE"
 # tell the tray app a restart is needed.
-# What differs between Fedora, Debian and CachyOS is in /usr/lib/mcos/bases.
+# What differs between Fedora and Debian is in /usr/lib/mcos/bases.
 set -uo pipefail
 export LANG=C.UTF-8
 . /usr/libexec/mcos-base

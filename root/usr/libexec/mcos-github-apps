@@ -20,7 +20,7 @@
 # Runs as the user; .rpm files that were installed
 # normally are downloaded here and printed as "@@ PACKAGE <file>" lines, for MC-OS
 # Update's admin helper to install. ("rpm" here means this system's own kind of package:
-# .deb on Debian, .pkg.tar.zst on CachyOS.)
+# .deb on Debian.)
 
 import configparser
 import glob
@@ -270,7 +270,7 @@ def base(*args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-KIND = base("kind") or "rpm"  # this system's packages: rpm, deb or arch
+KIND = base("kind") or "rpm"  # this system's packages: rpm or deb
 
 
 def file_name(path):

@@ -1,6 +1,8 @@
 name: Build MC-OS ISO (Debian)
-# On pause (Dec 25): only runs when started by hand
 on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["root/**", "editions/**", "packages/**", ".github/install-test.sh", ".github/workflows/build-debian.yml"]
   workflow_dispatch:
 
 permissions:

@@ -64,6 +64,7 @@ update-mime-database /usr/share/mime >/dev/null 2>&1 || :
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || :
 systemctl daemon-reload >/dev/null 2>&1 || :
 systemctl --global enable mcos-minecraft-updater.service >/dev/null 2>&1 || :
+systemctl enable mcos-update-recover.service mcos-update-good.service >/dev/null 2>&1 || :
 # faster downloads (usr/lib/sysctl.d/60-mcos-network.conf, NetworkManager Wi-Fi setting): now, not at next start
 modprobe tcp_bbr >/dev/null 2>&1 || :
 sysctl --system >/dev/null 2>&1 || :

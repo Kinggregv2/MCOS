@@ -35,7 +35,7 @@ USER = "mcos"
 USER_NAME = "MC OS"
 HOSTNAME = "mcos"
 MIN_SIZE = 24 * 1000**3  # bytes; the system itself takes about 12 GB
-# which system this edition of MC OS is built on: fedora, debian or cachyos
+# which system this edition of MC OS is built on: fedora or debian
 BASE = subprocess.run(["/usr/libexec/mcos-base", "id"], capture_output=True, text=True).stdout.strip() or "fedora"
 
 

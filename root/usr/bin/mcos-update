@@ -72,7 +72,7 @@ ICON_AVAILABLE = ["mcos-update-available", "update-high", "system-software-updat
 
 
 def base(what):
-    """What system this MC-OS is built on: base("id") is fedora, debian or cachyos."""
+    """What system this MC-OS is built on: base("id") is fedora or debian."""
     try:
         return subprocess.run(["/usr/libexec/mcos-base", what], capture_output=True, text=True).stdout.strip()
     except OSError:
@@ -85,7 +85,7 @@ def newer_version():
         have = int(base("version"))
         with urllib.request.urlopen(VERSION_URL, timeout=20) as r:
             newest = int(json.load(r)[base("id")])
-    except Exception:  # no internet, or an edition without versions (CachyOS)
+    except Exception:  # no internet
         return None
     return newest if newest > have else None
 

@@ -1,7 +1,7 @@
 # A Debian 13 with KDE's window manager and systemd, to try MC-OS Boxes in
 FROM debian:trixie
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-    systemd-sysv dbus dbus-user-session libpam-systemd sudo kwin-wayland kwin-decoration-breeze breeze plasma-integration \
+    systemd-sysv dbus dbus-user-session libpam-systemd sudo kwin-wayland kwin-style-breeze breeze plasma-integration \
     xvfb imagemagick procps fonts-dejavu-core libgl1-mesa-dri pulseaudio wl-clipboard xdotool \
     qemu-system-x86 qemu-utils seabios waypipe bubblewrap nftables iproute2 kmod pulseaudio-utils dbus-bin adduser \
     python3-pyqt6 python3-gi gir1.2-appstream appstream apt-config-icons qt6-wayland >/dev/null

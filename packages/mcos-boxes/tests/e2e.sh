@@ -38,7 +38,7 @@ DISPLAY=:9 KWIN_COMPOSE=Q user env DISPLAY=:9 KWIN_COMPOSE=Q kwin_wayland --x11-
 sleep 4
 user python3 /usr/lib/mcos-boxes/session.py >/out/session.log 2>&1 &
 sleep 3
-B="user mcos-boxes"
+B="user timeout 240 mcos-boxes"
 
 t=$SECONDS
 check "make a box" $B create Work red normal
@@ -107,7 +107,86 @@ check "Tor box is made" $B create Private purple tor
 check "Tor box starts" $B start private
 check "Tor box gets an address from the internet box" inside private 'for i in $(seq 20); do ip -4 -o addr show scope global | grep -q " 10.138" && exit 0; sleep 1; done; exit 1'
 refuse "Tor box can't go around Tor (ping)" inside private 'ping -c2 -W3 1.1.1.1'
+# two more Tor bridges and another normal one, while the internet box is running
+check "make a Tor bridge" $B bridge add "Tor two" tor
+check "make another" $B bridge add "Tor three" tor
+check "make a normal bridge" $B bridge add Games normal
+refuse "no two bridges with one name" $B bridge add tor tor
+refuse "a box can't have a bridge that isn't there" $B create Nowhere red b99
+check "boxes on them" sh -c "$(declare -f user); $B create Shop orange b3 && $B create Mail teal b3 && $B create Third pink b4 && $B create Play blue b5"
+for b in shop mail third play; do check "$b starts" $B start $b; done
+$B bridges
+check "the normal bridge has internet" inside play 'for i in $(seq 40); do getent hosts deb.debian.org && exit 0; sleep 1; done; exit 1'
+addr() { inside "$1" 'ip -4 -o addr show scope global' | grep -oE '10\.13[78]\.[0-9.]+' | head -1; }
+S=$(addr shop) M=$(addr mail) T=$(addr third) P=$(addr private)
+echo "      shop $S, mail $M, third $T, private $P"
+case "$S $M $T $P" in 10.138.3.*\ 10.138.3.*\ 10.138.4.*\ 10.138.2.*) ok "every bridge is its own network";; *) bad "every bridge is its own network";; esac
+refuse "boxes on one bridge can't reach each other" inside shop "ping -c2 -W2 $M"
+refuse "nor boxes on another bridge" inside shop "ping -c2 -W2 $T"
+refuse "not even with forged network tags" inside shop "modprobe 8021q; d=\$(ip -o route show default | sed 's/.* dev //; s/ .*//'); ip link add link \$d name x4 type vlan id 4 && ip addr add 10.138.4.77/24 dev x4 && ip link set x4 up || exit 0; ping -c2 -W2 -I x4 10.138.4.1; ip neigh show dev x4 | grep lladdr"
+refuse "a Tor box can't reach a normal bridge" inside shop "ping -c2 -W2 $(addr play)"
+ips() { inside "$1" 'python3 -c "
+import urllib.request, time, sys
+for n in range(24):
+    try:
+        print(urllib.request.urlopen(\"https://check.torproject.org/api/ip\", timeout=40).read().decode()); sys.exit()
+    except OSError as e: last = e; time.sleep(8)
+print(last); sys.exit(1)"'; }
+for b in private shop third; do ips $b >/tmp/ip-$b; echo "      $b comes out at $(tr -d '\n' </tmp/ip-$b)"; done
+check "all of them come out of Tor" sh -c 'for b in private shop third; do grep -q "\"IsTor\": *true" /tmp/ip-$b || exit 1; done'
+[ "$(cat /tmp/ip-private /tmp/ip-shop /tmp/ip-third | grep -oE '"IP":"[^"]+"' | sort -u | wc -l)" = 3 ] && ok "at three different addresses" || bad "at three different addresses"
+check "Tor exits belong to one bridge only" inside internet 'python3 -c "
+import json; d = json.load(open(\"/var/lib/mcos-tor/shares\"))[\"for\"]; l = [x for v in d.values() for x in v]
+print({k: len(v) for k, v in d.items()}); assert len(d) == 3 and len(l) == len(set(l)) > 200"'; cat /tmp/check.log
+[ -z "$(grep -h '"IsTor": *true' /tmp/ip-*)" ] && inside internet 'journalctl -b --no-pager -o cat -u "tor@*" -u mcos-box-agent | tail -40; systemctl list-units --no-pager "tor@*"'
+refuse "a bridge that's used can't be deleted" $B bridge remove b3
+check "a bridge nobody uses can" sh -c "$(declare -f user); $B remove third && $B bridge remove b4"
+check "the others go on" inside shop 'for i in 1 2 3 4 5; do python3 -c "import urllib.request; urllib.request.urlopen(\"https://check.torproject.org/api/ip\", timeout=40)" && exit 0; sleep 5; done; exit 1'
+# copy and paste, with real key presses
+k() { DISPLAY=:9 xdotool key --clearmodifiers "$@"; sleep 1.5; }
+cb() { user timeout 5 wl-paste -n 2>/dev/null; }
+is() { [ "$2" = "$3" ] && ok "$1" || bad "$1: '$2', not '$3'"; }
+front() { $B launch "$1" "$2" >/dev/null 2>&1; sleep 5; DISPLAY=:9 xdotool mousemove 700 450 click 1; sleep .5; }
+user sh -c 'printf "of the main system" | wl-copy'
+for b in work bank; do inside $b 'pkill mousepad; pkill foot; pkill galculator; pkill -i thunar; pkill firefox-esr' >/dev/null; done; sleep 2
+front bank org.xfce.mousepad; DISPLAY=:9 xdotool type "bank text"; k ctrl+a; k ctrl+c
+is "copying inside a box doesn't reach the main system" "$(cb)" "of the main system"
+k ctrl+shift+c; is "Ctrl+Shift+C copies it to the main system" "$(cb)" "bank text"
+front work org.xfce.mousepad; k ctrl+v; DISPLAY=:9 xdotool type "-"; k ctrl+shift+v; k ctrl+a; k ctrl+shift+c
+is "another box gets it on Ctrl+Shift+V, not on Ctrl+V" "$(cb)" "-bank text"
+user sh -c 'printf "echo pasted >/tmp/pasted" | wl-copy'
+front work foot; k ctrl+shift+v; k Return; check "Ctrl+Shift+V works in a terminal too" inside work 'grep -q pasted /tmp/pasted'
+shot 6-terminal
+# how fast windows are: a stand-in desktop without a speed limit, and a window that changes completely in every frame
+mkdir -p /tmp/fast; chmod 777 /tmp/fast
+runuser -u tester -- python3 /tests/frames.py desktop /tmp/fast/d & sleep 1
+runuser -u tester -- env XDG_RUNTIME_DIR=/tmp/fast WAYLAND_DISPLAY=d python3 /tests/frames.py hub 6050 /run/mcos-boxes-screens/work >/dev/null & sleep 1
+cat >/tmp/fps.sh <<'P'
+U="runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"
+date +%T; timeout 20 $U systemctl --user stop mcos-windows; date +%T
+$U MCOS_PORT=6050 timeout -k 2 60 python3 /usr/lib/mcos-box/screen.py fast &
+sleep 2
+for s in "1920 1080" "2560 1440" "3840 2160"; do $U WAYLAND_DISPLAY=fast timeout -k 2 15 python3 /tmp/frames.py window $s 4; done
+date +%T; echo over
+P
+inside work "echo $(base64 -w0 /tests/frames.py) | base64 -d >/tmp/frames.py; echo $(base64 -w0 /tmp/fps.sh) | base64 -d >/tmp/fps.sh; systemd-run -q --collect sh -c 'exec bash -x /tmp/fps.sh >/tmp/fps.log 2>&1 </dev/null'"
+for _ in $(seq 40); do inside work 'cat /tmp/fps.log' >/tmp/fps 2>&1; grep -qx over /tmp/fps && break; sleep 2; done
+sed 's/^/      /' /tmp/fps; grep -qx over /tmp/fps || inside work 'ps -eo pid,stat,wchan:30,etime,args | tail -25; dmesg | tail -5'
+check "4K windows reach 60 frames per second" sh -c 'n=$(sed -n "s/^3840x2160: \([0-9]*\) .*/\1/p" /tmp/fps); [ "${n:-0}" -ge 60 ]'
 check "delete a box" $B remove work
 refuse "its programs are gone from the menu" sh -c 'sleep 6; ls /home/tester/.local/share/applications/mcos.box.work.*'
 user timeout 15 mcos-boxes & sleep 8; shot 4-app
+cat >/tmp/dialog.py <<'P'
+import sys; sys.path.insert(0, "/usr/lib/mcos-boxes"); sys.argv = ["mcos-boxes"]
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QApplication, QPushButton
+def press():
+    for w in QApplication.topLevelWidgets():
+        for b in w.findChildren(QPushButton):
+            if b.text().startswith("Bridges"): return b.click()
+import app; real = QApplication.exec
+QApplication.exec = lambda *a: (QTimer.singleShot(4000, press), real())[1]
+app.main()
+P
+user timeout 15 python3 /tmp/dialog.py & sleep 10; shot 5-bridges
 check "no crashes" sh -c '! grep -l Traceback /out/session.log && ! journalctl -u mcos-boxes --no-pager | grep Traceback'

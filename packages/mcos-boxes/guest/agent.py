@@ -15,6 +15,8 @@ import subprocess
 import threading
 import time
 
+import bridges
+
 HOST = 2
 AGENT_PORT, PROXY_PORT, BOX_APT_PORT, EVENTS_PORT = 5000, 5001, 5002, 6001
 USER = "user"
@@ -176,71 +178,16 @@ def install(packages, progress):
 
 
 # --- the internet box
-def become_internet():
-    """Gives the other boxes internet: directly, or only through Tor."""
-    by_mac = {}
+def become_internet(wanted):
+    """Gives the other boxes internet: directly, or only through Tor. See bridges.py."""
     for path in glob.glob("/sys/class/net/*/address"):
         with open(path) as f:
-            by_mac[f.read().strip()] = path.split("/")[4]
-    inside, tor = by_mac["52:54:00:4d:43:01"], by_mac["52:54:00:4d:43:02"]
-    for name, address in ((inside, "10.137.0.1/16"), (tor, "10.138.0.1/16")):
-        run("nmcli", "device", "set", name, "managed", "no")
-        run("ip", "addr", "replace", address, "dev", name)
-        run("ip", "link", "set", name, "up")
-        run("sysctl", "-q", "-w", f"net.ipv6.conf.{name}.disable_ipv6=1")
-    rules = f"""
-table inet mcos
-delete table inet mcos
-table inet mcos {{
-    chain input {{
-        type filter hook input priority 0; policy drop;
-        ct state established,related accept
-        iif "lo" accept
-        iifname "{inside}" udp dport {{ 53, 67 }} accept
-        iifname "{inside}" tcp dport 53 accept
-        iifname "{tor}" udp dport {{ 67, 9053 }} accept
-        iifname "{tor}" tcp dport 9040 accept
-        iifname != {{ "{inside}", "{tor}" }} udp dport {{ 68, 546 }} accept
-        icmpv6 type {{ nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert }} accept
-    }}
-    chain forward {{
-        type filter hook forward priority 0; policy drop;
-        ct state established,related accept
-        iifname "{inside}" oifname != {{ "{inside}", "{tor}" }} accept
-    }}
-    chain nat_in {{
-        type nat hook prerouting priority -100;
-        iifname "{tor}" udp dport 53 redirect to :9053
-        iifname "{tor}" ip daddr != 10.138.0.1 tcp flags & (syn|ack) == syn redirect to :9040
-    }}
-    chain nat_out {{
-        type nat hook postrouting priority 100;
-        ip saddr 10.137.0.0/16 oifname != {{ "{inside}", "{tor}" }} masquerade
-    }}
-}}
-"""
-    r = run("nft", "-f", "-", input=rules)
-    if r.returncode:
-        raise RuntimeError(r.stdout)
-    run("sysctl", "-q", "-w", "net.ipv4.ip_forward=1")
-    os.makedirs("/etc/dnsmasq.d", exist_ok=True)
-    with open("/etc/dnsmasq.d/mcos.conf", "w") as f:
-        f.write(f"""bind-dynamic
-interface={inside}
-interface={tor}
-no-dhcp-interface=lo
-dhcp-authoritative
-dhcp-range=set:in,10.137.1.0,10.137.250.0,255.255.0.0,12h
-dhcp-range=set:tor,10.138.1.0,10.138.250.0,255.255.0.0,12h
-dhcp-option=tag:in,option:router,10.137.0.1
-dhcp-option=tag:in,option:dns-server,10.137.0.1
-dhcp-option=tag:tor,option:router,10.138.0.1
-dhcp-option=tag:tor,option:dns-server,10.138.0.1
-""")
-    with open("/etc/tor/torrc", "w") as f:
-        f.write("SocksPort 0\nTransPort 10.138.0.1:9040 IsolateClientAddr\nDNSPort 10.138.0.1:9053 IsolateClientAddr\n"
-                "AutomapHostsOnResolve 1\nVirtualAddrNetworkIPv4 10.192.0.0/10\n")
-    run("systemctl", "restart", "dnsmasq.service", "tor.service")
+            if f.read().strip() == "52:54:00:4d:43:01" and not path.split("/")[4].startswith("mb"):
+                trunk = path.split("/")[4]
+    run("nmcli", "device", "set", trunk, "managed", "no")
+    bridges.start(trunk)
+    config["trunk"] = trunk
+    bridges.apply(trunk, wanted)
     serve(socket.AF_VSOCK, (0xFFFFFFFF, PROXY_PORT), lambda c, p: proxy(c) if p[0] == HOST else c.close())
 
 
@@ -314,14 +261,15 @@ def wifi():
 
 # --- requests
 def setup(req):
-    first = not config
-    config.update(net=req["net"], internet=req["internet"])
-    if not first:
+    if config:
+        if config["internet"] and "trunk" in config:
+            bridges.apply(config["trunk"], req["bridges"])
         return
+    config.update(net=req["net"], internet=req["internet"])
     run("hostnamectl", "set-hostname", re.sub(r"[^a-z0-9-]", "", req["id"]) or "box")
     run("timedatectl", "set-timezone", req["zone"])
     if req["internet"]:
-        become_internet()
+        become_internet(req["bridges"])
 
 
 def handle(req, send, f):
@@ -374,6 +322,10 @@ def handle(req, send, f):
         return None
     if do == "net-status":
         return run("nmcli", "-t", "networking", "connectivity", "check").stdout.strip()
+    if do == "bridges":
+        return bridges.apply(config["trunk"], req["bridges"])
+    if do == "tor-ready":
+        return bridges.ready(int(req["number"]))
     if do == "time":
         synced = run("timedatectl", "show", "-P", "NTPSynchronized").stdout.strip() == "yes"
         return time.time() if synced else None
@@ -453,7 +405,20 @@ def watch_programs():
                 pass
 
 
+def screen_memory():
+    """The memory shared with the main system is for the programs' windows (screen.py)."""
+    for d in glob.glob("/sys/bus/pci/devices/*"):
+        with open(f"{d}/vendor") as v, open(f"{d}/device") as n:
+            if (v.read().strip(), n.read().strip()) == ("0x1af4", "0x1110"):
+                with open(f"{d}/enable", "w") as f:
+                    f.write("1")
+                for name in ("resource2_wc", "resource2"):
+                    if os.path.exists(f"{d}/{name}"):
+                        os.chown(f"{d}/{name}", WHO.pw_uid, WHO.pw_gid)
+
+
 def main():
+    screen_memory()
     shutil.rmtree("/run/mcos", ignore_errors=True)
     serve(socket.AF_INET, ("127.0.0.1", 3142), to_host_apt)
     serve(socket.AF_VSOCK, (0xFFFFFFFF, AGENT_PORT), serve_request)

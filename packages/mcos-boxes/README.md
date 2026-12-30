@@ -5,9 +5,14 @@ separate virtual machines ("boxes"), and only their windows show on the desktop.
 
 - **Boxes** are QEMU/KVM machines on one shared Debian image. Programs are installed straight into a box and
   show up in the menu; there are no templates.
-- **Windows** come over vsock through waypipe (locked in with bubblewrap) and `host/wlfilter.py`, which only lets
-  known messages through, forces a title bar in the box's colour and keeps copied text inside its box until
-  Meta+Shift+V.
+- **Windows** come over vsock through `host/wlfilter.py`, which only lets known messages through and forces a title
+  bar in the box's colour. Their pictures are in memory the box shares with the main system (`guest/screen.py`
+  puts them there), so windows keep up with big and fast monitors.
+- **Copying**: every box has its own clipboard. Ctrl+Shift+C copies from the window in front to the main system,
+  Ctrl+Shift+V pastes from there into the window in front. In terminals they also work inside the box.
+- **Bridges** are the ways to the internet: make as many as you like, each box picks one. All of them leave through
+  the internet box, so the router sees one device. Every Tor bridge has its own Tor, and with more than one,
+  Tor's exits are divided (`guest/bridges.py`), so no two bridges come out at the same address.
 - **The internet box** owns the network card. `mcos-boxes no-internet on` takes the internet away from the main
   system; its updates then come through that box, and apt checks Debian's signatures as always.
 

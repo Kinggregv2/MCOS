@@ -7,6 +7,7 @@ import socket
 SOCKET = "/run/mcos-boxes/service.sock"
 SHARE = "/usr/share/mcos-boxes"
 LIB = "/usr/lib/mcos-boxes"
+SCREENS = "/run/mcos-boxes-screens"  # the memory every box shares with the main system, for its windows
 
 AGENT_PORT = 5000    # box: takes the service's requests
 PROXY_PORT = 5001    # internet box: the main system's updates
@@ -23,7 +24,8 @@ COLOURS = {  # name: (red, green, blue), white text is readable on all of them
     "red": (176, 32, 40), "orange": (178, 84, 8), "green": (38, 124, 52), "teal": (0, 118, 122),
     "blue": (32, 92, 178), "purple": (118, 58, 166), "pink": (176, 42, 118), "grey": (88, 92, 98),
 }
-NETS = {"normal": "Internet", "tor": "Internet through Tor", "none": "No internet"}
+KINDS = {"normal": "Internet", "tor": "Internet through Tor"}
+NO_NET = "none"  # a box without any bridge
 
 
 def ask(request, progress=None):

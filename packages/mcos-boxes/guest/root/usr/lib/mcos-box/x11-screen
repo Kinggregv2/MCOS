@@ -1,0 +1,6 @@
+#!/bin/sh
+# The window for older (X11) programs: 80% of the monitor, in the monitor's own pixels
+set -- $(wayland-info -i wl_output 2>/dev/null | sed -n 's/.*scale: \([0-9]*\).*/scale \1/p; s/.*width: \([0-9]*\) px, height: \([0-9]*\) px.*/size \1 \2/p' |
+    awk '$1 == "scale" && !s { s = $2 } $1 == "size" && !w { w = $2; h = $3 } END { print s ? s : 1, w ? w : 1600, h ? h : 1000 }')
+exec /usr/bin/Xwayland :0 -listenfd 3 -decorate -hidpi -dpi $((96 * $1)) -geometry $(($2 * 8 / 10))x$(($3 * 8 / 10)) \
+    -shm -nolisten tcp -noreset

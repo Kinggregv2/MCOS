@@ -4,11 +4,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 out=$(realpath -m "$1") work=${WORK:-/tmp/mcos-box-image}
-apt-get install -y -qq --no-install-recommends mmdebstrap extlinux syslinux-common qemu-utils e2fsprogs ca-certificates >/dev/null
+apt-get install -y -qq --no-install-recommends mmdebstrap extlinux syslinux-common qemu-utils e2fsprogs ca-certificates python3 libwayland-dev wayland-protocols >/dev/null
 rm -rf "$work"; mkdir -p "$work"
 packages="linux-image-amd64 systemd-sysv systemd-timesyncd udev dbus dbus-user-session libpam-systemd sudo apt-utils
  ca-certificates debian-archive-keyring unattended-upgrades locales iproute2 procps less socat
- waypipe xwayland openbox foot thunar mousepad zenity firefox-esr xdg-utils xdg-desktop-portal-gtk desktop-file-utils
+ xwayland wayland-utils openbox foot thunar mousepad zenity firefox-esr xdg-utils xdg-desktop-portal-gtk desktop-file-utils
  shared-mime-info libgtk-3-bin libglib2.0-bin x11-utils python3 python3-gi gir1.2-gtk-3.0 librsvg2-common adwaita-icon-theme dconf-gsettings-backend
  pipewire pipewire-pulse wireplumber pulseaudio-utils fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core
  network-manager wpasupplicant wireless-regdb nftables dnsmasq tor
@@ -22,7 +22,8 @@ s=$work/system
 rm -f "$s/etc/apt/sources.list" "$s"/etc/apt/sources.list.d/0000*
 cp -a --no-preserve=ownership guest/root/. "$s/"
 chmod 440 "$s/etc/sudoers.d/mcos"
-install -m 644 guest/agent.py "$s/usr/lib/mcos-box/agent.py"
+install -m 644 guest/*.py host/wire.py "$s/usr/lib/mcos-box/"
+python3 make-protocol.py >"$s/usr/lib/mcos-box/protocol.py"
 chroot "$s" bash -euc '
 useradd -m -u 1000 -s /bin/bash -G audio,video user
 passwd -l root >/dev/null

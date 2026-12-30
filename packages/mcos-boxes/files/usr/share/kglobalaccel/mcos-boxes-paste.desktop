@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Let the window in front paste
-Exec=mcos-boxes paste
-Icon=edit-paste
-NoDisplay=true
-X-KDE-Shortcuts=Meta+Shift+V
-X-KDE-GlobalAccel-CommandShortcut=true

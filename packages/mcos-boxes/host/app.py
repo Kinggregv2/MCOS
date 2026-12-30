@@ -5,14 +5,12 @@
     mcos-boxes                          the window
     mcos-boxes launch BOX PROGRAM       start a program in a box
     mcos-boxes throwaway [PROGRAM]      a new box that's deleted when its last window closes
-    mcos-boxes paste                    let the window in front paste, once
     mcos-boxes list | create NAME [COLOUR] [BRIDGE|none] | remove BOX | start BOX | stop BOX
     mcos-boxes install BOX PROGRAM... | uninstall BOX PROGRAM... | update [BOX] | reset BOX
     mcos-boxes bridges | bridge add NAME [normal|tor] | bridge rename BRIDGE NAME | bridge remove BRIDGE
     mcos-boxes no-internet on|off       take the internet away from the main system (needs a restart)
 """
 import os
-import socket
 import sys
 import threading
 
@@ -511,7 +509,7 @@ def say(p):
 
 def tell(why):
     """An error of a program started from the menu: there's no terminal to print it in."""
-    if sys.stderr.isatty() or not os.environ.get("WAYLAND_DISPLAY"):
+    if sys.stderr.isatty() or sys.argv[1] not in ("launch", "throwaway") or not os.environ.get("WAYLAND_DISPLAY"):
         sys.exit(f"\r\033[K{why}")
     from PyQt6.QtWidgets import QApplication, QMessageBox
     app = QApplication(sys.argv[:1])
@@ -527,9 +525,6 @@ def command(do, args):
         box = ask({"do": "create", "label": free_name(ask({"do": "list"})["boxes"]), "colour": "red",
                    "throwaway": True})
         ask({"do": "launch", "box": box["id"], "app": args[0] if args else "firefox-esr"}, say)
-    elif do == "paste":
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
-            s.sendto(b"paste", f"{os.environ['XDG_RUNTIME_DIR']}/mcos-boxes/paste")
     elif do == "list":
         everything = ask({"do": "list"})
         for b in everything["boxes"]:

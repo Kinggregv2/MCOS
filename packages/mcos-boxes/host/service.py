@@ -23,8 +23,9 @@ import threading
 import time
 
 import lockdown
+import wire
 from common import (
-    AGENT_PORT, APP_ID, COLOURS, ID, INTERNET, KINDS, NO_NET, PACKAGE, PROXY_PORT, SHARE, SOCKET, clean,
+    AGENT_PORT, APP_ID, COLOURS, ID, INTERNET, KINDS, NO_NET, PACKAGE, PROXY_PORT, SCREENS, SHARE, SOCKET, clean,
 )
 
 DATA = "/var/lib/mcos-boxes"
@@ -35,7 +36,7 @@ APT_PORT = 3142        # the main system's apt
 BOX_APT_PORT = 5002    # apt of boxes without internet
 HOST_CID, ANY_CID = 2, 0xFFFFFFFF
 FILE_LIMIT = 64 << 30
-AGENT = 2  # goes up when the internet box has to be made again from the newest image
+AGENT = 3  # goes up when boxes have to be made again from the newest image
 BRIDGE = "br-mcos"
 TOR_LIMIT = 25
 
@@ -358,6 +359,18 @@ def qemu(conf):
            "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
     if os.path.exists(f"{where}/home.qcow2"):
         cmd += ["-drive", f"file={where}/home.qcow2,if=virtio,format=qcow2,discard=unmap,detect-zeroes=unmap"]
+    screen = None if box == INTERNET else f"{SCREENS}/{box}"
+    if screen:  # what the box's windows show. A new file, so nothing of an older box is left in it
+        os.makedirs(SCREENS, 0o755, exist_ok=True)
+        if os.path.lexists(screen):
+            os.unlink(screen)
+        fd = os.open(screen, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        os.ftruncate(fd, wire.SHARED_SIZE)
+        os.fchown(fd, pwd.getpwnam(USER).pw_uid, grp.getgrnam("mcos-boxes").gr_gid)
+        os.fchmod(fd, 0o660)
+        os.close(fd)
+        cmd += ["-object", f"memory-backend-file,id=screen,share=on,mem-path={screen},size={wire.SHARED_SIZE}",
+                "-device", "ivshmem-plain,memdev=screen"]
     families = "AF_UNIX AF_VSOCK" + (" AF_INET AF_INET6 AF_NETLINK" if own_internet else "")
     props = {"User": USER, "Group": USER, "SupplementaryGroups": "kvm", "NoNewPrivileges": "yes",
              "ProtectSystem": "strict", "ProtectHome": "yes", "PrivateTmp": "yes", "ReadWritePaths": where,
@@ -368,17 +381,39 @@ def qemu(conf):
     out = ["systemd-run", "--quiet", "--collect", "--service-type=exec", f"--unit={unit(box)}"]
     for k, v in props.items():
         out += ["-p", f"{k}={v}"]
+    if screen:
+        out += ["-p", f"ExecStopPost=+/bin/rm -f {screen}"]
     return out + ["--"] + cmd + net
 
 
 def start(box, progress=None):
-    conf = load(box)
+    load(box)
     with lock:
         guard = starting.setdefault(box, threading.Lock())
+    conf = start_only(box, guard, progress)
+    if conf.get("again"):
+        with lock:
+            conf = load(box)
+            conf["again"] = False
+            save(conf)
+        try:
+            with_packages(box, {"do": "install", "packages": conf["apps"]}, progress)
+        except (Problem, OSError, ValueError, EOFError):
+            with lock:
+                conf = load(box)
+                conf["again"] = True
+                save(conf)
+            raise
+    return conf
+
+
+def start_only(box, guard, progress):
     with guard:
         conf = load(box)
-        if box == INTERNET and conf.get("agent", 1) < AGENT:  # made by an older MC-OS Boxes
+        if conf.get("agent", 1) < AGENT and (box == INTERNET or not running(box)):
+            # made by an older MC-OS Boxes: it gets the new Debian, and its programs again
             stop(box)
+            conf["again"] = bool(conf["apps"])
             make_root(conf)
             save(conf)
             tidy_images()

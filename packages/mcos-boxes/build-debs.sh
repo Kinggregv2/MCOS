@@ -19,8 +19,8 @@ Maintainer: MC-OS <mcos@users.noreply.github.com>
 Section: admin
 Priority: optional
 Homepage: https://github.com/Kinggregv2/MCOS
-Depends: mcos-boxes-image (>= 20261230.1), python3, python3-pyqt6, python3-gi, gir1.2-appstream-1.0, appstream, apt-config-icons, qt6-wayland,
- qemu-system-x86, qemu-utils, seabios, waypipe, bubblewrap, nftables, iproute2, kmod, pulseaudio-utils, dbus-bin, adduser
+Depends: mcos-boxes-image (>= 20261230.1050), python3, python3-pyqt6, python3-gi, gir1.2-appstream-1.0, appstream, apt-config-icons, qt6-wayland,
+ qemu-system-x86, qemu-utils, seabios, nftables, iproute2, kmod, pulseaudio-utils, dbus-bin, adduser
 Recommends: kwin-wayland
 Description: Programs in their own virtual machines, with normal windows
  Every box is a separate virtual machine. Its programs are in the menu and their windows on

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Every program in the box, however it's started, finds the desktop's screen here
+until [ -S "$XDG_RUNTIME_DIR/mcos-0" ]; do sleep 0.05; done
 systemctl --user set-environment WAYLAND_DISPLAY=mcos-0 DISPLAY=:0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GTK \
     QT_QPA_PLATFORM='wayland;xcb' MOZ_ENABLE_WAYLAND=1 ELECTRON_OZONE_PLATFORM_HINT=auto SDL_VIDEODRIVER='wayland,x11' \
     GDK_BACKEND='wayland,x11' LIBGL_ALWAYS_SOFTWARE=1
 touch "$XDG_RUNTIME_DIR/mcos-ready"
-exec sleep infinity

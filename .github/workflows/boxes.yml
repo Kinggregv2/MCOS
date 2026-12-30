@@ -31,7 +31,7 @@ jobs:
           path: |
             out/base.qcow2
             test/base.qcow2
-          key: boxes-image-${{ hashFiles('packages/mcos-boxes/build-image.sh', 'packages/mcos-boxes/guest/**') }}
+          key: boxes-image-${{ hashFiles('packages/mcos-boxes/build-image.sh', 'packages/mcos-boxes/make-protocol.py', 'packages/mcos-boxes/host/wire.py', 'packages/mcos-boxes/guest/**') }}
       - name: Make the box images
         if: steps.images.outputs.cache-hit != 'true'
         run: |
@@ -64,7 +64,7 @@ jobs:
             -v "$PWD/test:/debs:ro" -v "$PWD/results:/out" -v /mnt/work:/var/lib/mcos-boxes \
             -v "$PWD/packages/mcos-boxes/tests:/tests:ro" boxes-test
           sleep 4
-          timeout 1500 docker exec boxes /tests/e2e.sh || true
+          timeout 2100 docker exec boxes /tests/e2e.sh || true
           echo "--- session"; tail -n 40 results/session.log || true
           echo "--- service"; grep -E 'python3|mcos-box' results/journal.log | tail -n 60 || true
           docker exec boxes bash -c 'cd /out; for p in *.png; do convert "$p" -quality 55 "/tmp/$p.jpg"; echo "PICTURE $p $(base64 -w0 "/tmp/$p.jpg")"; done'

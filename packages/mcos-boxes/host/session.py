@@ -14,96 +14,43 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon, QImage
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
 
 from common import (
-    APP_ID, COLOURS, EVENTS_PORT, INTERNET, LIB, SOCKET, SOUND_PORT, WINDOWS_PORT, ask, clean, colour_scheme,
+    APP_ID, COLOURS, EVENTS_PORT, INTERNET, LIB, SCREENS, SOCKET, SOUND_PORT, WINDOWS_PORT, ask, clean, colour_scheme,
 )
 
 HOME = os.path.expanduser("~")
 CONFIG = os.environ.get("XDG_CONFIG_HOME", f"{HOME}/.config")
 SHARE = os.environ.get("XDG_DATA_HOME", f"{HOME}/.local/share")
 MENU, ICONS, SCHEMES = f"{SHARE}/applications", f"{SHARE}/icons/mcos-boxes", f"{SHARE}/color-schemes"
-RUN = f"{os.environ['XDG_RUNTIME_DIR']}/mcos-boxes"
-
-
-def splice(a, b):
-    def one(src, dst):
-        try:
-            while data := src.recv(262144):
-                dst.sendall(data)
-        except OSError:
-            pass
-        for s, how in ((dst, socket.SHUT_WR), (src, socket.SHUT_RD)):
-            try:
-                s.shutdown(how)
-            except OSError:
-                pass
-    t = threading.Thread(target=one, args=(a, b), daemon=True)
-    t.start()
-    one(b, a)
-    t.join()
-    a.close()
-    b.close()
 
 
 # --- windows
-# --die-with-parent means the thread that started it, so this one thread, which never ends, starts them all
-STARTER = ThreadPoolExecutor(1)
-
-
 class Windows:
-    """For each box: the window filter, and waypipe locked in with nothing but that filter."""
+    """For each box: the window filter, which gets a connection for every program."""
     def __init__(self, box):
-        self.box, self.open, self.shown = box, 0, 0  # connections, windows
-        self.dir = f"{RUN}/{box['id']}"
-        shutil.rmtree(self.dir, ignore_errors=True)
-        os.makedirs(self.dir, 0o700)
-        extra = ["--fullscreen"] if box.get("fullscreen") else []
-        self.filter = subprocess.Popen([sys.executable, f"{LIB}/wlfilter.py", f"{self.dir}/screen", box["id"],
-                                        box["label"], *extra],
-                                       stdout=subprocess.PIPE if box["throwaway"] else subprocess.DEVNULL)
-        self.wait(f"{self.dir}/screen")
-        self.waypipe = STARTER.submit(
-            subprocess.Popen,
-            ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", "/usr", "/usr",
-             "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/bin", "/bin",
-             "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", self.dir, "/box",
-             "--setenv", "XDG_RUNTIME_DIR", "/box", "--setenv", "WAYLAND_DISPLAY", "screen",
-             "--setenv", "PATH", "/usr/bin",
-             "waypipe", "--no-gpu", "--compress", "none", "--socket", "/box/pipe", "client"]).result()
-
-    @staticmethod
-    def wait(path):
-        for _ in range(200):
-            if os.path.exists(path):
-                return
-            time.sleep(0.05)
-        raise RuntimeError(f"{path} didn't appear")
+        self.box, self.shown = box, 0
+        self.socket, its = socket.socketpair()
+        self.filter = subprocess.Popen(
+            [sys.executable, f"{LIB}/wlfilter.py", f"{SCREENS}/{box['id']}", box["id"], box["label"],
+             *(["--fullscreen"] if box.get("fullscreen") else [])],
+            stdin=its, stdout=subprocess.PIPE if box["throwaway"] else subprocess.DEVNULL)
+        its.close()
 
     def alive(self):
-        return self.filter.poll() is None and self.waypipe.poll() is None
+        return self.filter.poll() is None
 
-    def connect(self):
-        for _ in range(200):
-            s = socket.socket(socket.AF_UNIX)
-            try:
-                s.connect(f"{self.dir}/pipe")
-                return s
-            except (FileNotFoundError, ConnectionRefusedError):  # just started: not listening yet
-                s.close()
-                time.sleep(0.05)
-        raise RuntimeError("waypipe didn't start")
+    def add(self, conn):
+        socket.send_fds(self.socket, [b"+"], [conn.fileno()])
+        conn.close()
 
     def close(self):
-        for p in (self.waypipe, self.filter):
-            p.terminate()
-            p.wait()
-        shutil.rmtree(self.dir, ignore_errors=True)
+        """No new windows. The ones that are open stay until their program ends."""
+        self.socket.close()
 
 
 # --- the KDE menu, title bar colours
@@ -217,12 +164,10 @@ class Session(QObject):
         self.boxes, self.windows, self.dirty = {}, {}, set()
         self.ask_file.connect(self.on_file)
         self.problem.connect(lambda t: self.tray.showMessage("MC-OS Boxes", t))
-        os.makedirs(RUN, 0o700, exist_ok=True)
         self.tray = QSystemTrayIcon(QIcon.fromTheme("mcos-boxes", QIcon.fromTheme("virtual-machine")))
         self.tray.setToolTip("MC-OS Boxes")
         menu = QMenu()
         menu.addAction("Open MC-OS Boxes", lambda: subprocess.Popen(["mcos-boxes"]))
-        menu.addAction("Let the window in front paste (Meta+Shift+V)", lambda: QTimer.singleShot(400, self.paste))
         self.menu = menu
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda why: why == QSystemTrayIcon.ActivationReason.Trigger
@@ -274,10 +219,6 @@ class Session(QObject):
                     self.windows.pop(box).close()
             title_bars(shown)
             menu_folders([b for b in shown if not b["throwaway"]])
-            for b in shown:
-                w = self.windows.get(b["id"])
-                if w and not w.open and any(w.box.get(k) != b.get(k) for k in ("label", "fullscreen")):
-                    self.windows.pop(b["id"]).close()
         return shown
 
     def keep_up(self):
@@ -301,21 +242,16 @@ class Session(QObject):
         try:
             with self.lock:
                 w = self.windows.get(box["id"])
-                if w is None or not w.alive():
+                if w is None or not w.alive() or any(w.box.get(k) != box.get(k) for k in ("label", "fullscreen")):
                     if w:
                         w.close()
                     w = self.windows[box["id"]] = Windows(box)
                     if box["throwaway"]:
                         threading.Thread(target=self.throw_away, args=(w,), daemon=True).start()
-                pipe = w.connect()
-                w.open += 1
-        except (OSError, RuntimeError) as e:
+                w.add(conn)
+        except OSError as e:
             print("window:", e, file=sys.stderr)
             conn.close()
-            return
-        splice(conn, pipe)
-        with self.lock:
-            w.open -= 1
 
     def throw_away(self, w):
         """When a throwaway box's last window was closed, everything in it goes. Windows are counted, not
@@ -412,11 +348,6 @@ class Session(QObject):
                 if player:
                     player.terminate()
 
-    def paste(self):
-        for w in list(self.windows.values()):
-            if w.alive():
-                w.filter.send_signal(signal.SIGUSR1)
-
 
 def main():
     app = QApplication(sys.argv)
@@ -429,17 +360,7 @@ def main():
             break
         except (OSError, RuntimeError):
             time.sleep(1)
-    session = Session()
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    path = f"{RUN}/paste"
-    if os.path.exists(path):
-        os.unlink(path)
-    server.bind(path)
-
-    def pastes():
-        while server.recv(16):
-            session.paste()
-    threading.Thread(target=pastes, daemon=True).start()
+    session = Session()  # noqa: F841 - has to stay
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     tick = QTimer()
     tick.start(1000)

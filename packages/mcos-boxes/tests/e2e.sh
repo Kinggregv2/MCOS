@@ -38,7 +38,7 @@ DISPLAY=:9 KWIN_COMPOSE=Q user env DISPLAY=:9 KWIN_COMPOSE=Q kwin_wayland --x11-
 sleep 4
 user python3 /usr/lib/mcos-boxes/session.py >/out/session.log 2>&1 &
 sleep 3
-B="user mcos-boxes"
+B="user timeout 240 mcos-boxes"
 
 t=$SECONDS
 check "make a box" $B create Work red normal
@@ -142,6 +142,31 @@ print({k: len(v) for k, v in d.items()}); assert len(d) == 3 and len(l) == len(s
 refuse "a bridge that's used can't be deleted" $B bridge remove b3
 check "a bridge nobody uses can" sh -c "$(declare -f user); $B remove third && $B bridge remove b4"
 check "the others go on" inside shop 'for i in 1 2 3 4 5; do python3 -c "import urllib.request; urllib.request.urlopen(\"https://check.torproject.org/api/ip\", timeout=40)" && exit 0; sleep 5; done; exit 1'
+# copy and paste, with real key presses
+k() { DISPLAY=:9 xdotool key --clearmodifiers "$@"; sleep 1.5; }
+cb() { user timeout 5 wl-paste -n 2>/dev/null; }
+is() { [ "$2" = "$3" ] && ok "$1" || bad "$1: '$2', not '$3'"; }
+front() { $B launch "$1" "$2" >/dev/null 2>&1; sleep 5; DISPLAY=:9 xdotool mousemove 700 450 click 1; sleep .5; }
+user sh -c 'printf "of the main system" | wl-copy'
+for b in work bank; do inside $b 'pkill mousepad; pkill foot; pkill galculator; pkill -i thunar; pkill firefox-esr' >/dev/null; done; sleep 2
+front bank org.xfce.mousepad; DISPLAY=:9 xdotool type "bank text"; k ctrl+a; k ctrl+c
+is "copying inside a box doesn't reach the main system" "$(cb)" "of the main system"
+k ctrl+shift+c; is "Ctrl+Shift+C copies it to the main system" "$(cb)" "bank text"
+front work org.xfce.mousepad; k ctrl+v; DISPLAY=:9 xdotool type "-"; k ctrl+shift+v; k ctrl+a; k ctrl+shift+c
+is "another box gets it on Ctrl+Shift+V, not on Ctrl+V" "$(cb)" "-bank text"
+user sh -c 'printf "echo pasted >/tmp/pasted" | wl-copy'
+front work foot; k ctrl+shift+v; k Return; check "Ctrl+Shift+V works in a terminal too" inside work 'grep -q pasted /tmp/pasted'
+shot 6-terminal
+# how fast windows are: a stand-in desktop without a speed limit, and a window that changes completely in every frame
+mkdir -p /tmp/fast; chmod 777 /tmp/fast
+runuser -u tester -- python3 /tests/frames.py desktop /tmp/fast/d & sleep 1
+runuser -u tester -- env XDG_RUNTIME_DIR=/tmp/fast WAYLAND_DISPLAY=d python3 /tests/frames.py hub 6050 /dev/shm/mcos-boxes/work >/dev/null & sleep 1
+inside work "echo $(base64 -w0 /tests/frames.py) | base64 -d >/tmp/frames.py
+U='runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus'
+\$U systemctl --user stop mcos-windows
+\$U MCOS_PORT=6050 timeout 40 python3 /usr/lib/mcos-box/screen.py fast >/tmp/screen.log 2>&1 & sleep 2
+for s in '1920 1080' '2560 1440' '3840 2160'; do \$U WAYLAND_DISPLAY=fast timeout 12 python3 /tmp/frames.py window \$s 4; done; cat /tmp/screen.log" | tee /tmp/fps | sed 's/^/      /'
+check "4K windows reach 60 frames per second" sh -c 'n=$(sed -n "s/^3840x2160: \([0-9]*\) .*/\1/p" /tmp/fps); [ "${n:-0}" -ge 60 ]'
 check "delete a box" $B remove work
 refuse "its programs are gone from the menu" sh -c 'sleep 6; ls /home/tester/.local/share/applications/mcos.box.work.*'
 user timeout 15 mcos-boxes & sleep 8; shot 4-app

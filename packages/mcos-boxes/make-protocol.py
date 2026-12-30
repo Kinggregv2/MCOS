@@ -25,6 +25,12 @@ for f in FILES:
                      m.get("type") == "destructor") for m in iface.findall(tag)]
         table[iface.get("name")] = (int(iface.get("version")), messages("request"), messages("event"))
 
+# KDE's older way to say who draws title bars, for GTK 3 programs; it's only ever answered by the filter
+table["org_kde_kwin_server_decoration_manager"] = (
+    1, [("create", "no", "org_kde_kwin_server_decoration", False)], [("default_mode", "u", None, False)])
+table["org_kde_kwin_server_decoration"] = (
+    1, [("release", "", None, True), ("request_mode", "u", None, False)], [("mode", "u", None, False)])
+
 print("# Made by make-protocol.py: interface: (version, requests, events), each message is")
 print("# (name, argument kinds, interface of the object it makes, whether it ends its object)")
 print("INTERFACES = {")

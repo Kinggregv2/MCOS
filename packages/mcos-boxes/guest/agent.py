@@ -405,7 +405,20 @@ def watch_programs():
                 pass
 
 
+def screen_memory():
+    """The memory shared with the main system is for the programs' windows (screen.py)."""
+    for d in glob.glob("/sys/bus/pci/devices/*"):
+        with open(f"{d}/vendor") as v, open(f"{d}/device") as n:
+            if (v.read().strip(), n.read().strip()) == ("0x1af4", "0x1110"):
+                with open(f"{d}/enable", "w") as f:
+                    f.write("1")
+                for name in ("resource2_wc", "resource2"):
+                    if os.path.exists(f"{d}/{name}"):
+                        os.chown(f"{d}/{name}", WHO.pw_uid, WHO.pw_gid)
+
+
 def main():
+    screen_memory()
     shutil.rmtree("/run/mcos", ignore_errors=True)
     serve(socket.AF_INET, ("127.0.0.1", 3142), to_host_apt)
     serve(socket.AF_VSOCK, (0xFFFFFFFF, AGENT_PORT), serve_request)

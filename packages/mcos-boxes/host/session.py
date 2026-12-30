@@ -1,9 +1,10 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The desktop's side of MC-OS Boxes (runs as the user): shows the boxes' windows, puts their
-programs in the menu, plays their sound, and passes files from box to box when the user agrees."""
+programs in the menu, plays their sound, and passes files on when the user agrees."""
 import base64
 import configparser
+import html
 import json
 import os
 import select
@@ -15,10 +16,12 @@ import sys
 import threading
 import time
 
-from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QStandardPaths, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon, QImage
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
 
+import receive
+import vpnfile
 from common import (
     APP_ID, COLOURS, EVENTS_PORT, INTERNET, LIB, SCREENS, SOCKET, SOUND_PORT, WINDOWS_PORT, ask, clean, colour_scheme,
 )
@@ -26,6 +29,7 @@ from common import (
 HOME = os.path.expanduser("~")
 CONFIG = os.environ.get("XDG_CONFIG_HOME", f"{HOME}/.config")
 SHARE = os.environ.get("XDG_DATA_HOME", f"{HOME}/.local/share")
+HERE, WALLPAPER, VPN = "The main system", "The main system, as the wallpaper", "The main system, as a VPN bridge"
 MENU, ICONS, SCHEMES = f"{SHARE}/applications", f"{SHARE}/icons/mcos-boxes", f"{SHARE}/color-schemes"
 
 
@@ -163,7 +167,7 @@ class Session(QObject):
         self.lock = threading.RLock()
         self.boxes, self.windows, self.dirty = {}, {}, set()
         self.ask_file.connect(self.on_file)
-        self.problem.connect(lambda t: self.tray.showMessage("MC-OS Boxes", t))
+        self.problem.connect(lambda t: self.tray.showMessage("MC-OS Boxes", html.escape(t, quote=False)))
         self.tray = QSystemTrayIcon(QIcon.fromTheme("mcos-boxes", QIcon.fromTheme("virtual-machine")))
         self.tray.setToolTip("MC-OS Boxes")
         menu = QMenu()
@@ -275,7 +279,7 @@ class Session(QObject):
                     self.dirty.add(box["id"])
                 elif e.get("event") == "file":
                     job = {"from": box, "name": clean(os.path.basename(str(e["name"])), 200) or "file",
-                           "size": int(e["size"]), "done": threading.Event(), "to": None}
+                           "size": max(0, int(e["size"])), "done": threading.Event(), "to": None}
                     self.ask_file.emit(job)
                     job["done"].wait()
                     conn.settimeout(None)
@@ -283,10 +287,46 @@ class Session(QObject):
                         conn.sendall(b"no\n")
                         return
                     conn.sendall(b"send\n")
-                    self.pass_on(job, f)
+                    if job["to"] in (HERE, WALLPAPER, VPN):
+                        self.take_in(job, f)
+                    else:
+                        self.pass_on(job, f)
                     conn.sendall(b"done\n")
             except (OSError, ValueError, KeyError, TypeError, RuntimeError) as err:
                 print("event:", err, file=sys.stderr)
+
+    def take_in(self, job, f):
+        """A file for the main system. See receive.py for what keeps it harmless."""
+        name, size, place = job["name"], job["size"], QStandardPaths.StandardLocation
+        try:
+            if job["to"] == VPN:
+                return self.problem.emit(self.vpn_bridge(receive.read_text(f, min(size, vpnfile.LIMIT + 1)), name))
+            kind = receive.kind(name, size)
+            folder = QStandardPaths.writableLocation(
+                place.PicturesLocation if kind == receive.PICTURE else place.DownloadLocation) or HOME
+            if kind == receive.PICTURE:
+                self.problem.emit(f"Making a clean copy of {name}…")
+            path = {receive.PICTURE: receive.picture, receive.TEXT: receive.text,
+                    receive.OTHER: receive.other}[kind](f, name, size, folder)
+            if job["to"] == WALLPAPER and receive.wallpaper(path):
+                return self.problem.emit(f"{os.path.basename(path)} is your wallpaper now.")
+            return self.problem.emit(f"{os.path.basename(path)} is in {os.path.basename(folder)} now.")
+        except (OSError, RuntimeError) as e:
+            self.problem.emit(str(e) if isinstance(e, RuntimeError) else f"{name} couldn't be saved: {e.strerror}")
+            raise
+
+    def vpn_bridge(self, text, name):
+        try:
+            vpnfile.parse(text)
+        except vpnfile.BadFile as e:
+            raise RuntimeError(str(e)) from None
+        taken = {b["name"].lower() for b in ask({"do": "list"})["bridges"]}
+        first = name = clean(os.path.splitext(name)[0], 24) or "VPN"
+        n = 2
+        while name.lower() in taken | {"none"}:
+            name, n = f"{first} {n}", n + 1
+        ask({"do": "bridge-add", "name": name, "kind": "vpn", "vpn": text})
+        return f"The bridge {name} is ready. Pick it in a box's settings, under Internet."
 
     def pass_on(self, job, f):
         with socket.socket(socket.AF_UNIX) as s:
@@ -314,16 +354,35 @@ class Session(QObject):
         """The question is asked here, on the main system, so no box can answer it for the user."""
         others = [b for b in self.boxes.values()
                   if b["id"] not in (INTERNET, job["from"]["id"]) and not b["throwaway"]]
-        size = job["size"] / 1e6
-        if not others:
-            QMessageBox.information(None, "MC-OS Boxes", "There's no other box to send this to yet.")
-        else:
-            label, ok = QInputDialog.getItem(
-                None, "Send a file to another box", f"{job['from']['label']} wants to send \"{job['name']}\" "
-                f"({size:.1f} MB).\nSend it to:", [b["label"] for b in others], 0, False)
-            if ok:
-                job["to"] = next(b["id"] for b in others if b["label"] == label)
+        size, kind = job["size"], receive.kind(job["name"], job["size"])
+        places = [b["label"] for b in others] + [HERE]
+        if kind == receive.PICTURE:
+            places.append(WALLPAPER)
+        if job["name"].lower().endswith(".conf") and size <= vpnfile.LIMIT:
+            places.append(VPN)
+        name = job["name"].replace("<", "‹")  # so it's never shown as HTML
+        size = f"{size / 1e6:.1f} MB" if size >= 1e5 else f"{size / 1e3:.1f} kB"
+        place, ok = QInputDialog.getItem(
+            None, "Send a file", f"{job['from']['label']} wants to send \"{name}\" ({size}).\nSend it to:",
+            places, 0, False, Qt.WindowType.WindowStaysOnTopHint)
+        if ok and place in (HERE, WALLPAPER, VPN):
+            if kind != receive.OTHER or place == VPN or self.sure(job):
+                job["to"] = place
+        elif ok:
+            job["to"] = others[places.index(place)]["id"]
         job["done"].set()
+
+    def sure(self, job):
+        ask_again = QMessageBox(QMessageBox.Icon.Warning, "Send a file to the main system",
+                                f"\"{job['name']}\" can't be made harmless like a picture or a text can. If it's harmful and "
+                                "you open it on the main system, all your boxes are in danger. It's safer to open it in a "
+                                "box.\n\nIt will be put in a zip file, so that nothing opens it by itself.",
+                                flags=Qt.WindowType.WindowStaysOnTopHint)
+        ask_again.setTextFormat(Qt.TextFormat.PlainText)
+        send = ask_again.addButton("Send it anyway", QMessageBox.ButtonRole.DestructiveRole)
+        ask_again.setDefaultButton(ask_again.addButton(QMessageBox.StandardButton.Cancel))
+        ask_again.exec()
+        return ask_again.clickedButton() is send
 
     def on_sound(self, box, conn):
         """Plain sound samples (48 kHz, stereo), played while there's something to hear."""

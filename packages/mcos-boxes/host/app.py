@@ -7,13 +7,15 @@
     mcos-boxes throwaway [PROGRAM]      a new box that's deleted when its last window closes
     mcos-boxes list | create NAME [COLOUR] [BRIDGE|none] | remove BOX | start BOX | stop BOX
     mcos-boxes install BOX PROGRAM... | uninstall BOX PROGRAM... | update [BOX] | reset BOX
-    mcos-boxes bridges | bridge add NAME [normal|tor] | bridge rename BRIDGE NAME | bridge remove BRIDGE
+    mcos-boxes bridges | bridge add NAME [normal|tor|vpn FILE] | bridge vpn BRIDGE FILE
+    mcos-boxes bridge rename BRIDGE NAME | bridge remove BRIDGE
     mcos-boxes no-internet on|off       take the internet away from the main system (needs a restart)
 """
 import os
 import sys
 import threading
 
+import vpnfile
 from common import COLOURS, INTERNET, KINDS, NO_NET, ask
 
 NEW_BOXES = [("Personal", "blue", "normal"), ("Private", "purple", "tor"), ("Offline", "grey", "none")]
@@ -23,15 +25,16 @@ def net_name(net, bridges):
     if net == NO_NET:
         return "No internet"
     b = next((b for b in bridges if b["id"] == net), None)
-    return "No internet: its bridge is gone" if b is None else b["name"] + (" (through Tor)" if b["kind"] == "tor" and "tor" not in b["name"].lower() else "")
+    return "No internet: its bridge is gone" if b is None else b["name"] + (
+        " (through Tor)" if b["kind"] == "tor" and "tor" not in b["name"].lower() else " (VPN)" if b["kind"] == "vpn" else "")
 
 
 def gui():
     from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
     from PyQt6.QtGui import QColor, QIcon, QPixmap
     from PyQt6.QtWidgets import (
-        QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
-        QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget)
+        QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
+        QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
     class Job(QObject):
         """A request to the service in the background, with its progress and answer as signals."""
@@ -177,6 +180,53 @@ def gui():
             buttons.rejected.connect(self.reject)
             form.addRow(buttons)
 
+    class VpnFile(QWidget):
+        """Where a VPN's WireGuard file goes, and how to get one."""
+        def __init__(self):
+            super().__init__()
+            form = QFormLayout(self)
+            form.setContentsMargins(0, 0, 0, 0)
+            self.company, self.how = QComboBox(), plain("")
+            self.company.addItems(vpnfile.COMPANIES)
+            self.company.currentTextChanged.connect(self.show_how)
+            self.how.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.how.setMinimumSize(420, 130)
+            self.file = QPlainTextEdit(placeholderText="[Interface]\nPrivateKey = …")
+            self.file.setMinimumHeight(110)
+            self.key = QLineEdit(placeholderText="Only if the file has none")
+            self.wrong = plain("")
+            form.addRow("VPN", self.company)
+            form.addRow(self.how)
+            form.addRow("The file's text", self.file)
+            form.addRow("", QPushButton("Open a file…", clicked=self.pick))
+            form.addRow("Private key", self.key)
+            form.addRow(self.wrong)
+            self.show_how(self.company.currentText())
+
+        def show_how(self, company):
+            self.how.setText(vpnfile.COMPANIES[company] + "\n\nThen right-click the file in the box, choose \"Send to\" and "
+                             "\"The main system, as a VPN bridge\". Or copy its text with Ctrl+Shift+C and paste it here.")
+
+        def pick(self):
+            path, _ = QFileDialog.getOpenFileName(self, "WireGuard file", os.path.expanduser("~"), "WireGuard (*.conf);;All (*)")
+            if path:
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        self.file.setPlainText(f.read(vpnfile.LIMIT + 1))
+                except OSError as e:
+                    self.wrong.setText(f"It can't be opened: {e.strerror}")
+
+        def good(self):
+            try:
+                vpnfile.parse(self.file.toPlainText(), self.key.text())
+            except vpnfile.BadFile as e:
+                self.wrong.setText(str(e))
+                return False
+            return True
+
+        def values(self):
+            return {"vpn": self.file.toPlainText(), "key": self.key.text()}
+
     class Bridges(QDialog):
         def __init__(self, parent):
             super().__init__(parent)
@@ -184,7 +234,8 @@ def gui():
             self.resize(480, 420)
             layout = QVBoxLayout(self)
             layout.addWidget(plain("Boxes on the same bridge share one internet connection, but can't reach each other. "
-                                   "Every Tor bridge comes out at different addresses than the other Tor bridges."))
+                                   "Every Tor bridge comes out at different addresses than the other Tor bridges. When a VPN "
+                                   "stops, the boxes on its bridge have no internet until it's back."))
             self.list, self.status = QListWidget(), plain("")
             self.list.currentItemChanged.connect(lambda *_: self.picked())
             self.list.itemActivated.connect(lambda _: self.rename())
@@ -193,19 +244,31 @@ def gui():
             row = QHBoxLayout()
             layout.addLayout(row)
             row.addWidget(QPushButton(QIcon.fromTheme("list-add"), "New bridge…", clicked=self.add))
-            self.change = [QPushButton("Rename…", clicked=self.rename), QPushButton("Delete", clicked=self.delete)]
+            self.change = [QPushButton("Rename…", clicked=self.rename), QPushButton("Delete", clicked=self.delete),
+                           QPushButton("VPN file…", clicked=self.new_file)]
             for b in self.change:
                 row.addWidget(b)
             row.addStretch()
             row.addWidget(QPushButton("Close", clicked=self.accept))
+            self.answers, self.shown = {}, None
             self.show_all(parent.boxes, parent.bridges)
+            self.timer = QTimer(self, interval=5000)
+            self.timer.timeout.connect(self.look)
+            self.timer.start()
+            self.look()
 
         def show_all(self, boxes, bridges):
-            before = self.picked()
+            now = (boxes, bridges, dict(self.answers))
+            if now == self.shown:
+                return
+            before, self.shown = self.picked(), now
             self.list.clear()
             for b in bridges:
                 users = [x["label"] for x in boxes if x["net"] == b["id"]]
-                item = QListWidgetItem(f"{net_name(b['id'], bridges)}  •  {', '.join(users) or 'no boxes'}")
+                state = ""
+                if b["kind"] == "vpn" and users and str(b["number"]) in self.answers:
+                    state = "  •  connected" if self.answers[str(b["number"])] else "  •  its VPN doesn't answer"
+                item = QListWidgetItem(f"{net_name(b['id'], bridges)}  •  {', '.join(users) or 'no boxes'}{state}")
                 item.setData(Qt.ItemDataRole.UserRole, b)
                 self.list.addItem(item)
                 if before and before["id"] == b["id"]:
@@ -217,6 +280,7 @@ def gui():
             b = item and item.data(Qt.ItemDataRole.UserRole)
             self.change[0].setEnabled(bool(b))
             self.change[1].setEnabled(bool(b) and b["number"] > 2)
+            self.change[2].setVisible(bool(b) and b["kind"] == "vpn")
             return b
 
         def send(self, request):
@@ -231,6 +295,10 @@ def gui():
             job.done.connect(lambda a: (self.parent().show_list(a), self.show_all(self.parent().boxes, a["bridges"])))
             job.failed.connect(self.status.setText)
             job.start()
+            if any(b["kind"] == "vpn" for b in self.parent().bridges):
+                job = Job({"do": "bridge-status"})
+                job.done.connect(lambda a: setattr(self, "answers", a))
+                job.start()
 
         def add(self):
             d = QDialog(self)
@@ -241,12 +309,35 @@ def gui():
             kind.setCurrentIndex(kind.findData("tor"))
             form.addRow("Name", name)
             form.addRow("Goes to", kind)
+            vpn = VpnFile()
+            form.addRow(vpn)
+
+            def fit():
+                vpn.setVisible(kind.currentData() == "vpn")
+                QTimer.singleShot(0, d.adjustSize)
+            kind.currentIndexChanged.connect(fit)
+            fit()
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-            buttons.accepted.connect(d.accept)
+            buttons.accepted.connect(lambda: (kind.currentData() != "vpn" or vpn.good()) and d.accept())
             buttons.rejected.connect(d.reject)
             form.addRow(buttons)
             if d.exec():
-                self.send({"do": "bridge-add", "name": name.text(), "kind": kind.currentData()})
+                is_vpn = kind.currentData() == "vpn"
+                self.send({"do": "bridge-add", "name": name.text().strip() or (vpn.company.currentText() if is_vpn else ""),
+                           "kind": kind.currentData(), **(vpn.values() if is_vpn else {})})
+
+        def new_file(self):
+            b = self.picked()
+            d = QDialog(self)
+            d.setWindowTitle(f"A new file for {b['name']}")
+            layout, vpn = QVBoxLayout(d), VpnFile()
+            layout.addWidget(vpn)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(lambda: vpn.good() and d.accept())
+            buttons.rejected.connect(d.reject)
+            layout.addWidget(buttons)
+            if d.exec():
+                self.send({"do": "bridge-vpn", "bridge": b["id"], **vpn.values()})
 
         def rename(self):
             b = self.picked()
@@ -518,6 +609,11 @@ def tell(why):
     sys.exit(1)
 
 
+def text_of(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read(vpnfile.LIMIT + 1)
+
+
 def command(do, args):
     if do == "launch":
         ask({"do": "launch", "box": args[0], "app": args[1]}, say)
@@ -535,7 +631,10 @@ def command(do, args):
             users = [x["id"] for x in everything["boxes"] if x["net"] == b["id"] and x["id"] != INTERNET]
             print(f"{b['id']:8} {b['name']:30} {b['kind']:7} {' '.join(users)}")
     elif do == "bridge" and args[0] == "add":
-        print(ask({"do": "bridge-add", "name": args[1], "kind": (args[2:] or ["normal"])[0]})["id"])
+        kind = (args[2:] or ["normal"])[0]
+        print(ask({"do": "bridge-add", "name": args[1], "kind": kind, "vpn": text_of(args[3]) if kind == "vpn" else None}))
+    elif do == "bridge" and args[0] == "vpn":
+        ask({"do": "bridge-vpn", "bridge": args[1], "vpn": text_of(args[2])})
     elif do == "bridge" and args[0] == "rename":
         ask({"do": "bridge-rename", "bridge": args[1], "name": args[2]})
     elif do == "bridge" and args[0] == "remove":
@@ -568,6 +667,8 @@ def main():
         command(sys.argv[1], sys.argv[2:])
     except IndexError:
         sys.exit(__doc__)
+    except FileNotFoundError as e:
+        tell(f"{e.filename} isn't there." if sys.argv[1] == "bridge" else "The boxes service isn't running.")
     except (OSError, RuntimeError) as e:
         tell(e if isinstance(e, RuntimeError) else "The boxes service isn't running, or you may not use it yet: "
                                                    "log out and in once after installing MC-OS Boxes.")

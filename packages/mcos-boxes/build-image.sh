@@ -11,7 +11,8 @@ packages="linux-image-amd64 systemd-sysv systemd-timesyncd udev dbus dbus-user-s
  xwayland wayland-utils openbox foot thunar mousepad zenity firefox-esr xdg-utils xdg-desktop-portal-gtk desktop-file-utils
  shared-mime-info libgtk-3-bin libglib2.0-bin x11-utils python3 python3-gi gir1.2-gtk-3.0 librsvg2-common adwaita-icon-theme dconf-gsettings-backend
  pipewire pipewire-pulse wireplumber pulseaudio-utils fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core
- network-manager wpasupplicant wireless-regdb nftables dnsmasq tor
+ xarchiver thunar-archive-plugin zip unzip webp-pixbuf-loader libavif-gdk-pixbuf heif-gdk-pixbuf
+ network-manager wpasupplicant wireless-regdb nftables dnsmasq tor wireguard-tools
  firmware-iwlwifi firmware-realtek firmware-atheros firmware-mediatek firmware-brcm80211 firmware-misc-nonfree"
 mmdebstrap --variant=important --include="$(echo $packages | tr ' ' ,)" \
     --aptopt='APT::Install-Recommends "false"' ${MCOS_APT_CONF:+--aptopt="$MCOS_APT_CONF"} \

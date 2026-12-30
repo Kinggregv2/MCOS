@@ -142,6 +142,55 @@ print({k: len(v) for k, v in d.items()}); assert len(d) == 3 and len(l) == len(s
 refuse "a bridge that's used can't be deleted" $B bridge remove b3
 check "a bridge nobody uses can" sh -c "$(declare -f user); $B remove third && $B bridge remove b4"
 check "the others go on" inside shop 'for i in 1 2 3 4 5; do python3 -c "import urllib.request; urllib.request.urlopen(\"https://check.torproject.org/api/ip\", timeout=40)" && exit 0; sleep 5; done; exit 1'
+# a VPN: a WireGuard server on this computer, with a web page and names that only exist behind it
+cp /usr/bin/wg /usr/local/bin/wgt  # GitHub's computers don't let a program at wg's own path read these files
+key() { wg genkey | tee "/tmp/$1.key" | wg pubkey >"/tmp/$1.pub"; }; key server; key client
+ip link add wg0 type wireguard; ip netns add vs; ip link set wg0 netns vs
+v() { ip netns exec vs "$@"; }
+v wgt set wg0 listen-port 51820 private-key /tmp/server.key peer "$(cat /tmp/client.pub)" allowed-ips 10.66.0.2/32
+v ip link set lo up; v ip addr add 10.66.0.1/24 dev wg0; v ip addr add 203.0.113.7/32 dev lo; v ip link set wg0 up
+cat >/tmp/vs.py <<'P'
+import http.server, socket, threading
+def dns():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("10.66.0.1", 53))
+    while True:
+        q, who = s.recvfrom(512)
+        end = q.index(b"\0", 12) + 5
+        a = q[end - 4:end] == b"\0\1\0\1"
+        s.sendto(q[:2] + b"\x81\x80\0\1" + (b"\0\1" if a else b"\0\0") + bytes(4) + q[12:end]
+                 + (b"\xc0\x0c\0\1\0\1\0\0\0\x05\0\4" + socket.inet_aton("203.0.113.7") if a else b""), who)
+threading.Thread(target=dns, daemon=True).start()
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(f"hello {self.client_address[0]}".encode())
+http.server.ThreadingHTTPServer(("203.0.113.7", 80), Page).serve_forever()
+P
+v python3 /tmp/vs.py >/dev/null 2>&1 &
+printf '[Interface]\nPrivateKey = %s\nAddress = 10.66.0.2/32\nDNS = 10.66.0.1\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = 10.0.2.2:51820\n' \
+    "$(cat /tmp/client.key)" "$(cat /tmp/server.pub)" >/tmp/sweden.conf; chmod 644 /tmp/sweden.conf
+check "make a VPN bridge" $B bridge add Sweden vpn /tmp/sweden.conf
+V=$($B bridges | awk '$2 == "Sweden" {print $1}')
+refuse "not two with the same file" $B bridge add Norway vpn /tmp/sweden.conf
+refuse "the desktop isn't told the VPN's key" sh -c "python3 -c 'import sys; sys.path.insert(0, \"/usr/lib/mcos-boxes\"); import common; print(common.ask({\"do\": \"list\"}))' | grep -F '$(cat /tmp/client.key)'"
+check "a box on it" $B create Swede pink "$V"
+check "starts" $B start swede
+page() { inside swede "python3 -c \"import urllib.request as u; print(u.urlopen('http://$1/', timeout=8).read().decode())\""; }
+check "goes out through the VPN" sh -c "$(declare -f inside); $(declare -f page); for i in 1 2 3 4 5 6; do page vpn.test | grep 'hello 10.66.0.2' && exit 0; sleep 3; done; exit 1"
+check "names are only asked through the VPN" inside swede 'getent hosts deb.debian.org | grep 203.0.113.7'
+check "also when the box asks another server" inside swede 'python3 -c "
+import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(8)
+s.sendto(bytes([0, 9, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 97, 1, 98, 0, 0, 1, 0, 1]), (\"1.1.1.1\", 53)); assert socket.inet_aton(\"203.0.113.7\") in s.recv(512)"'
+out='python3 -c "import socket; socket.create_connection((\"1.1.1.1\", 443), 8)"'
+check "(the real internet works elsewhere)" inside play "$out"
+refuse "nothing goes around the VPN" inside swede "$out"
+v ip link set wg0 down
+refuse "when the VPN stops there's no internet" inside swede "$out"
+refuse "and no names" inside swede 'timeout 20 getent hosts deb.debian.org'
+inside internet "ip link del vpn${V#b}"
+refuse "not even when its connection is gone in the internet box" inside swede "$out"
+v ip link set wg0 up
+check "it comes back by itself" sh -c "$(declare -f inside); $(declare -f page); for i in 1 2 3 4 5 6 7 8 9 10; do page vpn.test | grep hello && exit 0; sleep 5; done; exit 1"
+[ $fails = 0 ] || { v wg show | grep -v key; inside internet 'journalctl -b --no-pager -o cat -u mcos-box-agent | tail -15; wg show | grep -v key; ip rule; ip route show table all | grep -E "vpn|unreach"; nft list table inet mcos | head -12'; }
 # copy and paste, with real key presses
 k() { DISPLAY=:9 xdotool key --clearmodifiers "$@"; sleep 1.5; }
 cb() { user timeout 5 wl-paste -n 2>/dev/null; }
@@ -157,6 +206,18 @@ is "another box gets it on Ctrl+Shift+V, not on Ctrl+V" "$(cb)" "-bank text"
 user sh -c 'printf "echo pasted >/tmp/pasted" | wl-copy'
 front work foot; k ctrl+shift+v; k Return; check "Ctrl+Shift+V works in a terminal too" inside work 'grep -q pasted /tmp/pasted'
 shot 6-terminal
+# files to the main system: the box asks, the keys answer the question on the main system
+printf '#!/bin/sh\necho "$1" >/tmp/wallpaper\n' >/usr/local/bin/plasma-apply-wallpaperimage; chmod 755 /usr/local/bin/plasma-apply-wallpaperimage
+inside bank 'pkill mousepad; cd /home/user; echo "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"9\"><rect width=\"16\" height=\"9\" fill=\"#0000ff\"/></svg>" >wall.svg; echo hi there >note.txt; echo x >tool.pdf; echo nonsense >bad.png; chown user: wall.svg note.txt tool.pdf bad.png'
+send() { inside bank "timeout 100 runuser -u user -- mcos-box-send /home/user/$1" & sleep 5; DISPLAY=:9 xdotool key End; sleep 1; [ -z "${2:-}" ] || shot "$2"; DISPLAY=:9 xdotool key Return; }
+t=$SECONDS; send wall.svg 7-send; wait $!
+check "a picture from a box becomes the wallpaper ($((SECONDS - t)) s)" grep -qx /home/tester/Pictures/wall.png /tmp/wallpaper
+check "as a new file with the same pixels" sh -c 'convert /home/tester/Pictures/wall.png -format "%w %h %[pixel:p{9,9}]" info: | tee /dev/stderr | grep -qE "^3840 2160 (blue|srgba?\(0,0,255)"'
+send bad.png; wait $!; refuse "a broken picture doesn't arrive" ls /home/tester/Pictures/bad.png
+send note.txt; wait $!; check "a text arrives" grep -qx "hi there" /home/tester/Downloads/note.txt
+send tool.pdf; sleep 3; shot 8-warning; DISPLAY=:9 xdotool key Return; wait $!
+refuse "anything else only after a second question, where no is the usual answer" sh -c 'ls /home/tester/Downloads | grep tool'
+refuse "the boxes for opening pictures are gone" sh -c 'sleep 5; ls /var/lib/mcos-boxes/boxes | grep picture'
 # how fast windows are: a stand-in desktop without a speed limit, and a window that changes completely in every frame
 mkdir -p /tmp/fast; chmod 777 /tmp/fast
 runuser -u tester -- python3 /tests/frames.py desktop /tmp/fast/d & sleep 1

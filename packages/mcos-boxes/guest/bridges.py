@@ -2,7 +2,8 @@
 """The internet box's bridges (runs as root in it, used by agent.py).
 
 Every bridge of the user is a network of its own here: mbinN goes to the internet, mbtorN only
-through Tor. All of them leave through this one computer, so the router sees one device.
+through Tor, mbvpnN only through its VPN (vpnN, WireGuard). All of them leave through this one
+computer, so the router sees one device.
 
 Every Tor bridge has its own Tor. Two Tors can pick the same exit by chance, so with more than one
 of them, all of Tor's exits are divided: an address belongs to one bridge only. Tor obeys such a
@@ -14,6 +15,7 @@ import glob
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -34,6 +36,8 @@ RULES = """
 table inet mcos
 delete table inet mcos
 table inet mcos {
+    set tunnels { type ifname . ifname; }
+    map vpn_dns { type ifname : ipv4_addr; }
     chain input {
         type filter hook input priority 0; policy drop;
         ct state established,related accept
@@ -42,7 +46,8 @@ table inet mcos {
         iifname "mbin*" tcp dport 53 accept
         iifname "mbtor*" udp dport { 67, 9053 } accept
         iifname "mbtor*" tcp dport 9040 accept
-        iifname "mb*" drop
+        iifname "mbvpn*" udp dport 67 accept
+        iifname { "mb*", "vpn*" } drop
         udp dport { 68, 546 } accept
         icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
     }
@@ -50,24 +55,34 @@ table inet mcos {
         type filter hook forward priority 0; policy drop;
         ct state established,related accept
         oifname "mb*" drop
-        iifname "mbin*" accept
+        oifname "vpn*" tcp flags syn tcp option maxseg size set rt mtu
+        iifname . oifname @tunnels accept
+        iifname "mbin*" oifname != "vpn*" accept
     }
     chain nat_in {
         type nat hook prerouting priority -100;
         iifname "mbtor*" udp dport { 53, 9053 } redirect to :9053
         iifname "mbtor*" meta l4proto tcp redirect to :9040
+        iifname "mbvpn*" meta l4proto { tcp, udp } th dport 53 dnat ip to iifname map @vpn_dns
     }
     chain nat_out {
         type nat hook postrouting priority 100;
         ip saddr 10.137.0.0/16 oifname != "mb*" masquerade
+        ip saddr 10.139.0.0/16 oifname "vpn*" masquerade
     }
 }
 """
+
+KINDS = {"normal": ("mbin", 137), "tor": ("mbtor", 138), "vpn": ("mbvpn", 139)}
+VPN_TABLE = 1000    # + the bridge's number: the only way out for its boxes
+ANSWERED = 180      # WireGuard shakes hands at least this often while it works
 
 lock = threading.RLock()
 wake = threading.Event()
 now = None         # the bridges as they are
 wanted = []        # numbers of the Tor bridges that boxes use
+vpns = {}          # number: settings (vpnfile.py) of the VPN bridges that boxes use
+vpn_wake = threading.Event()
 
 
 def run(*cmd, **kw):
@@ -90,36 +105,44 @@ def start(trunk):
     must("ip", "link", "set", trunk, "up")
     os.makedirs(STATE, 0o700, exist_ok=True)
     threading.Thread(target=keep_tors, daemon=True).start()
+    threading.Thread(target=keep_vpns, daemon=True).start()
 
 
 def apply(trunk, bridges):
     """Makes the networks match the user's bridges: [{"number": 3, "kind": "tor", "used": True}]"""
-    global now, wanted
+    global now, wanted, vpns
     with lock:
         if bridges == now:
             return
         names, ranges = {}, []
         for b in bridges:
-            n, tor = int(b["number"]), b["kind"] == "tor"
+            n, (prefix, block) = int(b["number"]), KINDS[b["kind"]]
             if not 1 <= n <= 250:
                 raise RuntimeError("bad bridge number")
-            net = f"10.{138 if tor else 137}.{n}"
-            names[f"mb{'tor' if tor else 'in'}{n}"] = (n, net)
+            net = f"10.{block}.{n}"
+            names[f"{prefix}{n}"] = (n, net)
             ranges += [f"dhcp-range=set:b{n},{net}.10,{net}.250,255.255.255.0,12h",
                        f"dhcp-option=tag:b{n},option:router,{net}.1",
                        f"dhcp-option=tag:b{n},option:dns-server,{net}.1"]
         there = {p.split("/")[4] for p in glob.glob("/sys/class/net/mb*")}
         for name in there - names.keys():
             run("ip", "link", "del", name)
+            if name.startswith("mbvpn"):
+                run("ip", "rule", "del", "iif", name)
         for name in names.keys() - there:
             n, net = names[name]
             must("ip", "link", "add", "link", trunk, "name", name, "type", "vlan", "id", str(n))
             run("sysctl", "-q", "-w", f"net.ipv6.conf.{name}.disable_ipv6=1")
             must("ip", "addr", "add", f"{net}.1/24", "dev", name)
+            if name.startswith("mbvpn"):  # before it's up: its own way out, or none
+                table = str(VPN_TABLE + n)
+                must("ip", "route", "replace", "unreachable", "default", "metric", "9999", "table", table)
+                must("ip", "rule", "add", "pref", "100", "iif", name, "lookup", table)
             must("ip", "link", "set", name, "up")
         os.makedirs("/etc/dnsmasq.d", exist_ok=True)
         with open("/etc/dnsmasq.d/mcos.conf", "w") as f:
-            f.write("\n".join(["bind-dynamic", "interface=mbin*", "interface=mbtor*", "no-dhcp-interface=lo",
+            f.write("\n".join(["bind-dynamic", "interface=mbin*", "interface=mbtor*", "interface=mbvpn*",
+                               "no-dhcp-interface=lo",
                                "dhcp-authoritative", *ranges, ""]))
         must("systemctl", "restart", "dnsmasq.service")
         tors = {int(b["number"]) for b in bridges if b["kind"] == "tor"}
@@ -130,8 +153,82 @@ def apply(trunk, bridges):
                 shutil.rmtree(path, ignore_errors=True)
                 shutil.rmtree(f"{TORS}/{name}", ignore_errors=True)
         wanted = sorted(int(b["number"]) for b in bridges if b["kind"] == "tor" and b["used"])
+        vpns = {int(b["number"]): b["vpn"] for b in bridges if b["kind"] == "vpn" and b["used"]}
         now = bridges
         wake.set()
+        vpn_wake.set()
+
+
+# --- VPNs
+def endpoint(vpn):
+    """The server's address now. Companies move servers, so it's looked up again when one is silent."""
+    found = {a[4][0] for a in socket.getaddrinfo(vpn["host"], vpn["port"], type=socket.SOCK_DGRAM)}
+    address = random.choice([a for a in found if ":" not in a] or list(found))
+    return f"[{address}]:{vpn['port']}" if ":" in address else f"{address}:{vpn['port']}"
+
+
+def close_vpn(number):
+    run("ip", "link", "del", f"vpn{number}")
+    run("nft", "delete", "element", "inet", "mcos", "tunnels", f'{{ "mbvpn{number}" . "vpn{number}" }}')
+    run("nft", "delete", "element", "inet", "mcos", "vpn_dns", f'{{ "mbvpn{number}" }}')
+
+
+def open_vpn(number, vpn):
+    close_vpn(number)
+    name, box = f"vpn{number}", f"mbvpn{number}"
+    server = endpoint(vpn)
+    must("ip", "link", "add", name, "type", "wireguard")
+    run("sysctl", "-q", "-w", f"net.ipv6.conf.{name}.disable_ipv6=1", f"net.ipv4.conf.{name}.rp_filter=2")
+    must("wg", "setconf", name, "/dev/stdin", input="\n".join([
+        "[Interface]", f"PrivateKey = {vpn['key']}", "[Peer]", f"PublicKey = {vpn['peer']}",
+        *([f"PresharedKey = {vpn['shared']}"] if vpn["shared"] else []),
+        "AllowedIPs = 0.0.0.0/0", f"Endpoint = {server}", "PersistentKeepalive = 25", ""]))
+    must("ip", "addr", "add", f"{vpn['address']}/32", "dev", name)
+    must("ip", "link", "set", name, "mtu", str(vpn["mtu"]), "up")
+    must("ip", "route", "replace", "default", "dev", name, "table", str(VPN_TABLE + number))
+    must("nft", "add", "element", "inet", "mcos", "vpn_dns", f'{{ "{box}" : {vpn["dns"]} }}')
+    must("nft", "add", "element", "inet", "mcos", "tunnels", f'{{ "{box}" . "{name}" }}')
+
+
+def vpn_status():
+    """{number: does its VPN answer?}"""
+    out = {}
+    for line in run("wg", "show", "all", "latest-handshakes").stdout.splitlines():
+        bits = line.split()
+        if len(bits) == 3 and bits[0].startswith("vpn"):
+            out[int(bits[0][3:])] = time.time() - int(bits[2]) < ANSWERED
+    return out
+
+
+def keep_vpns():
+    running = {}
+    wait = 3600
+    while True:
+        vpn_wake.wait(wait)
+        vpn_wake.clear()
+        with lock:
+            want = dict(vpns)
+        wait = 30 if want else 3600
+        for path in glob.glob("/sys/class/net/vpn*"):
+            number = int(os.path.basename(path)[3:])
+            if number not in want:
+                close_vpn(number)
+                running.pop(number, None)
+        try:
+            answers = vpn_status()
+        except (OSError, ValueError):
+            answers = {}
+        for number, vpn in want.items():
+            try:
+                if running.get(number) != vpn or number not in answers:
+                    running.pop(number, None)
+                    open_vpn(number, vpn)
+                    running[number] = vpn
+                elif not answers[number]:
+                    must("wg", "set", f"vpn{number}", "peer", vpn["peer"], "endpoint", endpoint(vpn))
+            except (OSError, RuntimeError) as e:  # its boxes have no internet until it works
+                print(f"VPN {number}:", str(e)[:300], file=sys.stderr)
+                wait = 5
 
 
 # --- dividing Tor's exits

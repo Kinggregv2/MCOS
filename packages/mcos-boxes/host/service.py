@@ -23,9 +23,11 @@ import threading
 import time
 
 import lockdown
+import vpnfile
 import wire
 from common import (
-    AGENT_PORT, APP_ID, COLOURS, ID, INTERNET, KINDS, NO_NET, PACKAGE, PROXY_PORT, SCREENS, SHARE, SOCKET, clean,
+    AGENT_PORT, APP_ID, COLOURS, ID, INTERNET, KINDS, NO_NET, PACKAGE, PICTURE_FILE, PICTURE_SIDE,
+    PROXY_PORT, SCREENS, SHARE, SOCKET, clean,
 )
 
 DATA = "/var/lib/mcos-boxes"
@@ -36,7 +38,9 @@ APT_PORT = 3142        # the main system's apt
 BOX_APT_PORT = 5002    # apt of boxes without internet
 HOST_CID, ANY_CID = 2, 0xFFFFFFFF
 FILE_LIMIT = 64 << 30
-AGENT = 3  # goes up when boxes have to be made again from the newest image
+AGENT = 4       # goes up with the programs inside the boxes (guest/)
+OLDEST = {INTERNET: 4}  # boxes older than this are made again from the newest image; the others may be older:
+OLDEST_BOX = 3          # what the user installed from .deb files is lost when a box is made again
 BRIDGE = "br-mcos"
 TOR_LIMIT = 25
 
@@ -132,7 +136,7 @@ def all_bridges():
 
 def save_bridges(bridges):
     path = f"{DATA}/bridges.json"
-    with open(path + ".new", "w") as f:
+    with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:  # VPN keys are in it
         json.dump(bridges, f, indent=1)
         f.flush()
         os.fsync(f.fileno())
@@ -155,9 +159,36 @@ def bridge_name(name, bridges, besides=None):
     return name
 
 
-def add_bridge(name, kind):
+def vpn_settings(text, key, besides=None):
+    try:
+        vpn = vpnfile.parse(text, key)
+    except vpnfile.BadFile as e:
+        raise Problem(str(e)) from None
+    for b in all_bridges():  # the server would keep switching between the two
+        if b["kind"] == "vpn" and b["id"] != besides and (b["vpn"]["key"], b["vpn"]["peer"]) == (vpn["key"], vpn["peer"]):
+            raise Problem(f"{b['name']} already uses this file. Download one for another server.")
+    return vpn
+
+
+def change_vpn(which, text, key):
+    with lock:
+        if find_bridge(which)["kind"] != "vpn":
+            raise Problem("Only a VPN bridge has a VPN file.")
+        vpn, bridges = vpn_settings(text, key, which), all_bridges()
+        for b in bridges:
+            if b["id"] == which:
+                b["vpn"] = vpn
+        save_bridges(bridges)
+
+
+def shown_bridges():
+    """What the desktop may know: not the VPNs' keys."""
+    return [{**b, "vpn": b["vpn"]["host"]} if "vpn" in b else b for b in all_bridges()]
+
+
+def add_bridge(name, kind, vpn=None, key=None):
     if kind not in KINDS:
-        raise Problem("A bridge goes to the internet directly or through Tor.")
+        raise Problem("A bridge goes to the internet directly, through Tor or through a VPN.")
     with lock:
         bridges = all_bridges()
         name = bridge_name(name, bridges)
@@ -167,8 +198,10 @@ def add_bridge(name, kind):
         if number is None:
             raise Problem("There can't be more bridges.")
         bridge = {"id": f"b{number}", "name": name, "kind": kind, "number": number}
+        if kind == "vpn":
+            bridge["vpn"] = vpn_settings(vpn, key)
         save_bridges(bridges + [bridge])
-    return bridge
+    return bridge["id"]
 
 
 def rename_bridge(which, name):
@@ -199,7 +232,12 @@ def remove_bridge(which):
 
 def bridges_for_internet():
     used = {c["net"] for c in all_boxes() if c["id"] != INTERNET}
-    return [{"number": b["number"], "kind": b["kind"], "used": b["id"] in used} for b in all_bridges()]
+    return [{"number": b["number"], "kind": b["kind"], "used": b["id"] in used, "vpn": b.get("vpn")}
+            for b in all_bridges()]
+
+
+def too_old(conf):
+    return conf.get("agent", 1) < OLDEST.get(conf["id"], OLDEST_BOX)
 
 
 def tell_internet():
@@ -207,7 +245,7 @@ def tell_internet():
     def tell():
         try:
             with telling:
-                if running(INTERNET):
+                if running(INTERNET) and not too_old(load(INTERNET)):
                     call(load(INTERNET), {"do": "bridges", "bridges": bridges_for_internet()}, timeout=60)
         except (OSError, ValueError, EOFError, Problem) as e:
             print("bridges:", e, file=sys.stderr)  # it's told again when a box starts
@@ -227,6 +265,8 @@ def create(label, colour="blue", net="normal", throwaway=False, box=None):
     label = clean(label, 30)
     if not label:
         raise Problem("Give the box a name first.")
+    if label.lower().startswith("the main system"):  # it would look like it in questions
+        raise Problem("A box can't have that name.")
     if colour not in COLOURS:
         raise Problem("That colour doesn't exist.")
     if net != NO_NET:
@@ -409,7 +449,7 @@ def start(box, progress=None):
 def start_only(box, guard, progress):
     with guard:
         conf = load(box)
-        if conf.get("agent", 1) < AGENT and (box == INTERNET or not running(box)):
+        if too_old(conf) and (box == INTERNET or not running(box)):
             # made by an older MC-OS Boxes: it gets the new Debian, and its programs again
             stop(box)
             conf["again"] = bool(conf["apps"])
@@ -441,21 +481,26 @@ def start_only(box, guard, progress):
                 time.sleep(0.3)
 
 
-def wait_for_tor(conf, progress):
-    """A Tor bridge needs a while to connect; without this a browser's first page would be an error."""
+def wait_for_net(conf, progress):
+    """Tor and VPNs need a while to connect; without this a browser's first page would be an error.
+    Returns what the user should know when it doesn't work."""
     bridge = None if conf["net"] == NO_NET else find_bridge(conf["net"])
-    if not bridge or bridge["kind"] != "tor":
-        return
-    internet = start(INTERNET)
-    for n in range(90):
+    if not bridge or bridge["kind"] == "normal":
+        return None
+    internet, tor = start(INTERNET), bridge["kind"] == "tor"
+    for n in range(90 if tor else 25):
         try:
-            if call(internet, {"do": "tor-ready", "number": bridge["number"]}, timeout=30):
-                return
+            if call(internet, {"do": "tor-ready" if tor else "vpn-ready", "number": bridge["number"]}, timeout=30):
+                return None
         except (OSError, ValueError, EOFError):
             pass
         if n == 0 and progress:
-            progress({"text": f"{bridge['name']} is connecting to Tor…"})
+            progress({"text": f"{bridge['name']} is connecting{' to Tor' if tor else ''}…"})
         time.sleep(1)
+    if tor:
+        return None
+    return (f"{conf['label']} has no internet now: the VPN of {bridge['name']} doesn't answer. If other bridges work, "
+            "its file may have expired. Download a new one from the VPN's website and put it in with Bridges > VPN file.")
 
 
 def stop(box):
@@ -494,7 +539,7 @@ def connect(conf, port, timeout=10):
     return s
 
 
-def call(conf, request, progress=None, timeout=None, body=None):
+def call(conf, request, progress=None, timeout=None, body=None, picture=None):
     """One request to a box's agent. What comes back is only ever treated as data."""
     with connect(conf, AGENT_PORT) as s:
         s.settimeout(timeout)
@@ -517,6 +562,9 @@ def call(conf, request, progress=None, timeout=None, body=None):
                     progress({"text": clean(p.get("text"), 120),
                               "percent": max(0, min(100, percent)) if isinstance(percent, (int, float)) else None})
                 continue
+            if "picture" in answer and picture:
+                picture(answer["picture"], lines)
+                continue
             if "error" in answer:
                 raise Problem(f"{conf['label']}: {clean(answer['error'], 400)}")
             return answer.get("ok")
@@ -530,7 +578,9 @@ def with_packages(box, request, progress):
         with lock:
             installing.add(box)
     else:
-        wait_for_tor(conf, progress)
+        why = wait_for_net(conf, progress)
+        if why:
+            raise Problem(why)
     try:
         return call(conf, request, progress)
     finally:
@@ -545,10 +595,56 @@ def packages(names):
     return names
 
 
-def handle(req, progress, conn):
+def body(conn, size, limit):
+    if not 0 <= size <= limit:
+        raise Problem("That file is too big.")
+
+    def parts(left=size):
+        while left:
+            data = conn.read(min(left, 1 << 20))
+            if not data:
+                raise Problem("The file stopped halfway.")
+            left -= len(data)
+            yield data
+    return parts()
+
+
+def clean_picture(conn, size, progress, out):
+    """Opens a picture in a box that's made for it and deleted right after. Only its pixels come back,
+    so whatever is hidden in the file never reaches the main system."""
+    data = body(conn, size, PICTURE_FILE)
+    progress({"text": "Making a clean copy of the picture…"})
+    conf = create(f"Picture {os.urandom(4).hex()}", "grey", NO_NET, True)
+    try:
+        with lock:
+            conf.update(hidden=True, memory=2048)
+            save(conf)
+
+        def picture(shape, lines):
+            w, h = shape
+            if not (type(w) is type(h) is int and 1 <= w <= PICTURE_SIDE and 1 <= h <= PICTURE_SIDE):
+                raise Problem("That picture is too big.")
+            out(json.dumps({"picture": [w, h]}).encode() + b"\n")
+            left = w * h * 4
+            while left:
+                pixels = lines.read(min(left, 1 << 20))
+                if not pixels:
+                    raise EOFError("half a picture")
+                out(pixels)
+                left -= len(pixels)
+        call(start(conf["id"]), {"do": "picture", "size": size}, timeout=120, body=data, picture=picture)
+    except Problem as e:
+        raise Problem(str(e).removeprefix(f"{conf['label']}: ")) from None
+    finally:
+        run("systemctl", "kill", "-sKILL", unit(conf["id"]), check=False)
+        threading.Thread(target=stop, args=(conf["id"],), daemon=True).start()
+
+
+def handle(req, progress, conn, out):
     do, box = req.get("do"), req.get("box")
     if do == "list":
-        return {"boxes": [{**c, "running": running(c["id"])} for c in all_boxes()], "bridges": all_bridges(),
+        return {"boxes": [{**c, "running": running(c["id"])} for c in all_boxes() if not c.get("hidden")],
+                "bridges": shown_bridges(),
                 "locked": lockdown.enabled(), "problem": lockdown.problem()}
     if do == "create":
         conf = create(req.get("label"), req.get("colour", "blue"), req.get("net", "normal"), req.get("throwaway"))
@@ -557,9 +653,18 @@ def handle(req, progress, conn):
     if do == "remove":
         remove(box)
         return tell_internet()
-    if do in ("bridge-add", "bridge-rename", "bridge-remove"):
+    if do == "bridge-status":  # which VPNs answer
+        internet = load(INTERNET)
+        if not running(INTERNET) or too_old(internet):
+            return {}
+        return {str(int(k)): bool(v) for k, v in call(internet, {"do": "vpn-status"}, timeout=20).items()}
+    if do == "picture":
+        return clean_picture(conn, int(req["size"]), progress, out)
+    if do in ("bridge-add", "bridge-rename", "bridge-remove", "bridge-vpn"):
         if do == "bridge-add":
-            answer = add_bridge(req.get("name"), req.get("kind"))
+            answer = add_bridge(req.get("name"), req.get("kind"), req.get("vpn"), req.get("key"))
+        elif do == "bridge-vpn":
+            answer = change_vpn(req.get("bridge"), req.get("vpn"), req.get("key"))
         elif do == "bridge-rename":
             answer = rename_bridge(req.get("bridge"), req.get("name"))
         else:
@@ -590,8 +695,11 @@ def handle(req, progress, conn):
         if not APP_ID.fullmatch(app):
             raise Problem("That program doesn't exist.")
         conf = start(box, progress)
-        wait_for_tor(conf, progress)
-        return call(conf, {"do": "launch", "app": app}, timeout=60)
+        why = wait_for_net(conf, progress)
+        call(conf, {"do": "launch", "app": app}, timeout=60)
+        if why:
+            raise Problem(why)
+        return None
     if do in ("install", "uninstall"):
         names = packages(req.get("packages"))
         out = with_packages(box, {"do": do, "packages": names}, progress)
@@ -620,18 +728,9 @@ def handle(req, progress, conn):
         return None
     if do == "put":
         size, name = int(req["size"]), os.path.basename(clean(req["name"], 200)) or "file"
-        if not 0 <= size <= FILE_LIMIT:
-            raise Problem("That file is too big.")
+        data = body(conn, size, FILE_LIMIT)
         conf = start(box, progress)
-
-        def parts(left=size):
-            while left:
-                data = conn.read(min(left, 1 << 20))
-                if not data:
-                    raise Problem("The file stopped halfway.")
-                left -= len(data)
-                yield data
-        return call(conf, {"do": "put", "name": name, "size": size, "from": clean(req.get("from"), 40)}, body=parts())
+        return call(conf, {"do": "put", "name": name, "size": size, "from": clean(req.get("from"), 40)}, body=data)
     if do in ("wifi", "wifi-join", "net-status"):
         ask_box = {"do": do}
         if do == "wifi-join":
@@ -660,7 +759,7 @@ def serve_desktop(conn):
                 pass  # the window was closed: carry on
         try:
             req = json.loads(f.readline(1 << 20))
-            answer = {"ok": handle(req, progress, f)}
+            answer = {"ok": handle(req, progress, f, conn.sendall)}
         except Problem as e:
             answer = {"error": str(e)}
         except Exception as e:  # noqa: BLE001

@@ -7,7 +7,7 @@ import socket
 SOCKET = "/run/mcos-boxes/service.sock"
 SHARE = "/usr/share/mcos-boxes"
 LIB = "/usr/lib/mcos-boxes"
-SCREENS = "/dev/shm/mcos-boxes"  # the memory every box shares with the main system, for its windows
+SCREENS = "/run/mcos-boxes-screens"  # the memory every box shares with the main system, for its windows
 
 AGENT_PORT = 5000    # box: takes the service's requests
 PROXY_PORT = 5001    # internet box: the main system's updates

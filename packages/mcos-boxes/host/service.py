@@ -361,7 +361,6 @@ def qemu(conf):
         cmd += ["-drive", f"file={where}/home.qcow2,if=virtio,format=qcow2,discard=unmap,detect-zeroes=unmap"]
     screen = None if box == INTERNET else f"{SCREENS}/{box}"
     if screen:  # what the box's windows show. A new file, so nothing of an older box is left in it
-        os.makedirs(SCREENS, 0o755, exist_ok=True)
         if os.path.lexists(screen):
             os.unlink(screen)
         fd = os.open(screen, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
@@ -373,7 +372,7 @@ def qemu(conf):
                 "-device", "ivshmem-plain,memdev=screen"]
     families = "AF_UNIX AF_VSOCK" + (" AF_INET AF_INET6 AF_NETLINK" if own_internet else "")
     props = {"User": USER, "Group": USER, "SupplementaryGroups": "kvm", "NoNewPrivileges": "yes",
-             "ProtectSystem": "strict", "ProtectHome": "yes", "PrivateTmp": "yes", "ReadWritePaths": where,
+             "ProtectSystem": "strict", "ProtectHome": "yes", "PrivateTmp": "yes", "ReadWritePaths": f"{where} {screen or ''}".strip(),
              "InaccessiblePaths": "-/run/user -/run/dbus", "RestrictAddressFamilies": families,
              "ProtectKernelTunables": "yes", "ProtectKernelModules": "yes", "ProtectControlGroups": "yes",
              "RestrictNamespaces": "yes", "LockPersonality": "yes", "CapabilityBoundingSet": "",
@@ -742,6 +741,9 @@ def main():
     os.makedirs(BOXES, exist_ok=True)
     os.makedirs(f"{DATA}/images", exist_ok=True)
     os.makedirs(RUN, exist_ok=True)
+    os.makedirs(SCREENS, 0o755, exist_ok=True)
+    if not os.path.ismount(SCREENS):  # not in /dev/shm: a full one stops every box, and other programs too
+        run("mount", "-t", "tmpfs", "-o", "size=75%,mode=755,nosuid,nodev,noexec", "mcos-boxes", SCREENS)
     pwd.getpwnam(USER)
     for module in ("vhost_vsock", "tun", "bridge"):
         run("modprobe", module, check=False)

@@ -160,7 +160,7 @@ shot 6-terminal
 # how fast windows are: a stand-in desktop without a speed limit, and a window that changes completely in every frame
 mkdir -p /tmp/fast; chmod 777 /tmp/fast
 runuser -u tester -- python3 /tests/frames.py desktop /tmp/fast/d & sleep 1
-runuser -u tester -- env XDG_RUNTIME_DIR=/tmp/fast WAYLAND_DISPLAY=d python3 /tests/frames.py hub 6050 /dev/shm/mcos-boxes/work >/dev/null & sleep 1
+runuser -u tester -- env XDG_RUNTIME_DIR=/tmp/fast WAYLAND_DISPLAY=d python3 /tests/frames.py hub 6050 /run/mcos-boxes-screens/work >/dev/null & sleep 1
 cat >/tmp/fps.sh <<'P'
 U="runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"
 date +%T; timeout 20 $U systemctl --user stop mcos-windows; date +%T

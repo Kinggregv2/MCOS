@@ -51,6 +51,7 @@ $B list
 check "internet works in a box" inside work 'for i in $(seq 20); do getent hosts deb.debian.org && exit 0; sleep 1; done; exit 1'
 check "open its text editor" $B launch work org.xfce.mousepad
 sleep 6; shot 1-one-window
+check "and it stays open" inside work 'pgrep -x mousepad'
 t=$SECONDS
 check "install a program (galculator)" $B install work galculator
 echo "      took $((SECONDS - t)) s"
@@ -61,6 +62,8 @@ check "open it" $B launch work galculator
 check "start the second box" $B start bank
 check "open a program in it" $B launch bank thunar
 sleep 8; shot 2-two-boxes
+check "galculator runs" inside work 'pgrep -x galculator'
+check "thunar runs" inside bank 'pgrep -ix thunar'
 check "install in a box without internet" $B install vault gnome-mines
 refuse "that box still has no internet" inside vault 'timeout 10 getent hosts deb.debian.org'
 refuse "and can't use the installer's way out" inside vault 'timeout 20 apt-get -oAPT::Update::Error-Mode=any -oAcquire::http::Proxy=http://127.0.0.1:3142 -oAcquire::https::Proxy=http://127.0.0.1:3142 -oAcquire::Retries=0 update'
@@ -95,7 +98,7 @@ check "the user's files are still there" inside bank 'grep -qx secret-file /home
 check "throwaway browser" $B throwaway
 sleep 20; shot 3-throwaway
 check "the browser runs in it" inside throwaway-1 'pgrep -f firefox-esr'
-inside throwaway-1 'pkill -f firefox'; sleep 25
+inside throwaway-1 'pkill -f firefox-es[r]'; sleep 25
 refuse "closing it deletes everything in it" test -e /var/lib/mcos-boxes/boxes/throwaway-1
 check "Tor box is made" $B create Private purple tor
 check "Tor box starts" $B start private

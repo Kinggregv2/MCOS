@@ -19,7 +19,7 @@ mmdebstrap --variant=important --include="$(echo $packages | tr ' ' ,)" \
     --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt=force-unsafe-io \
     trixie "$work/system" guest/root/etc/apt/sources.list.d/debian.sources
 s=$work/system
-rm -f "$s/etc/apt/sources.list"
+rm -f "$s/etc/apt/sources.list" "$s"/etc/apt/sources.list.d/0000*
 cp -a --no-preserve=ownership guest/root/. "$s/"
 chmod 440 "$s/etc/sudoers.d/mcos"
 install -m 644 guest/agent.py "$s/usr/lib/mcos-box/agent.py"

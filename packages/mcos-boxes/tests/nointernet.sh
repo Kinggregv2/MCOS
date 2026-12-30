@@ -7,7 +7,7 @@ debs=$1 out=$2 work=$(mktemp -d)
 cat >"$work/run.sh" <<'IN'
 #!/usr/bin/bash
 # runs inside the virtual computer, at every start
-exec >/dev/ttyS0 2>&1
+exec >/dev/ttyS1 2>&1  # its own line out: the login prompt resets the first one
 ok() { echo "PASS  $1"; }; bad() { echo "FAIL  $1"; }
 check() { local w=$1; shift; if "$@" >/tmp/c 2>&1; then ok "$w"; else bad "$w: $(tail -c 500 /tmp/c)"; fi; }
 refuse() { local w=$1; shift; if "$@" >/tmp/c 2>&1; then bad "$w: $(tail -c 300 /tmp/c)"; else ok "$w"; fi; }
@@ -58,7 +58,8 @@ timeout "${LIMIT:-1500}" qemu-system-x86_64 -nodefaults -display none -vga none 
     -cpu "$([ -e /dev/kvm ] && echo host || echo max)" -smp 4 -m 7000 -device intel-iommu,intremap=on,caching-mode=on,device-iotlb=on \
     -device virtio-rng-pci -drive "file=$work/pc.qcow2,if=virtio,format=qcow2" -drive "file=$work/debs.img,if=virtio,format=raw,readonly=on" \
     -netdev user,id=n -device pcie-root-port,id=rp1,slot=1 -device e1000e,netdev=n,bus=rp1,romfile= \
-    -serial "file:$out/no-internet.log" || true
+    -serial "file:$out/no-internet-screen.log" \
+    -chardev "file,id=o,path=$out/no-internet.log,append=on" -device isa-serial,chardev=o || true
 tr -d '\r' <"$out/no-internet.log" | grep -aE '^(PASS|FAIL|---|     |ALL-DONE|[0-9a-f]{4}:|[a-z0-9-]+ +(UP|DOWN|UNKNOWN))|mcos-boxes|python3' | tail -n 80 || true
 grep -aq ALL-DONE "$out/no-internet.log" || { echo "--- the end of its screen"; tr -cd '\n\040-\176' <"$out/no-internet.log" | tail -n 40; }
 grep -aq ALL-DONE "$out/no-internet.log" && ! grep -aq '^FAIL' "$out/no-internet.log"

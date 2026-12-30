@@ -103,7 +103,8 @@ def launch(app):
         if os.path.exists(f"{RUNTIME}/{DISPLAY}"):
             break
         time.sleep(0.2)
-    r = as_user("systemd-run", "--user", "--collect", "--quiet", "--slice=app.slice",
+    # gtk-launch ends as soon as the program runs; the program itself has to stay
+    r = as_user("systemd-run", "--user", "--collect", "--quiet", "--wait", "--slice=app.slice", "-pKillMode=process",
                 "gtk-launch", f"{app}.desktop")
     if r.returncode:
         raise RuntimeError(f"The program didn't start: {r.stdout.strip()[-300:]}")

@@ -53,6 +53,12 @@ def write(path, text):
         f.write(text)
 
 
+def no_ipv6(name):
+    path = f"/proc/sys/net/ipv6/conf/{name}/disable_ipv6"
+    if os.path.exists(path):  # some computers have IPv6 turned off altogether
+        write(path, "1")
+
+
 def firewall():
     import pwd
     users = ["0"]
@@ -99,7 +105,7 @@ def bridge_for(name):
     if not os.path.isdir(f"/sys/class/net/{bridge}"):
         run("ip", "link", "add", bridge, "type", "bridge", "stp_state", "0", check=True)
     for n in (bridge, name):
-        write(f"/proc/sys/net/ipv6/conf/{n}/disable_ipv6", "1")
+        no_ipv6(n)
     run("ip", "addr", "flush", "dev", name)
     run("ip", "link", "set", name, "master", bridge, "up", check=True)
     run("ip", "link", "set", bridge, "up", check=True)

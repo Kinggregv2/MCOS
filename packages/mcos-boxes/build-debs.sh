@@ -32,6 +32,7 @@ cat >"$top/DEBIAN/postinst" <<'P'
 set -e
 [ "$1" = configure ] || exit 0
 getent passwd mcos-box >/dev/null || adduser --system --group --no-create-home --home /var/lib/mcos-boxes mcos-box
+getent group kvm >/dev/null || addgroup --system kvm
 getent group mcos-boxes >/dev/null || addgroup --system mcos-boxes
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload

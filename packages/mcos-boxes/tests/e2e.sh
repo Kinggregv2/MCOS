@@ -29,6 +29,7 @@ trap 'journalctl -b --no-pager >/out/journal.log 2>&1; cp /var/lib/mcos-boxes/bo
 
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /debs/*.deb >/tmp/install.log 2>&1 || { tail -30 /tmp/install.log; bad "packages install"; exit; }
 ok "packages install"
+chgrp kvm /dev/kvm /dev/vhost-vsock; chmod 666 /dev/net/tun; chmod 660 /dev/kvm /dev/vhost-vsock  # udev does this on a real computer
 systemctl is-active -q mcos-boxes || { systemctl status mcos-boxes --no-pager | tail -30; bad "service runs"; exit; }
 ok "service runs"
 loginctl enable-linger tester; for _ in $(seq 50); do [ -S /run/user/1000/bus ] && break; sleep .2; done

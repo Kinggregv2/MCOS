@@ -48,7 +48,8 @@ class Problem(Exception):
 def run(*cmd, check=True, **kw):
     r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
     if check and r.returncode:
-        raise RuntimeError(f"{' '.join(cmd)}: {r.stdout.strip()[-800:]}")
+        print("failed:", *cmd, file=sys.stderr)
+        raise RuntimeError(f"{cmd[0]}: {r.stdout.strip()[-300:] or 'failed'}")
     return r
 
 
@@ -190,8 +191,7 @@ def memory(conf):
 def tap(name, bridge, isolated):
     run("ip", "link", "del", name, check=False)
     run("ip", "tuntap", "add", "dev", name, "mode", "tap", "user", USER)
-    with open(f"/proc/sys/net/ipv6/conf/{name}/disable_ipv6", "w") as f:
-        f.write("1")
+    lockdown.no_ipv6(name)
     run("ip", "link", "set", name, "master", bridge, "up")
     if isolated:  # boxes can only talk to the internet box, never to each other
         run("bridge", "link", "set", "dev", name, "isolated", "on")
@@ -201,8 +201,7 @@ def bridges():
     for name in ("br-boxes", "br-tor"):
         if not os.path.isdir(f"/sys/class/net/{name}"):
             run("ip", "link", "add", name, "type", "bridge", "stp_state", "0", "mcast_snooping", "0")
-        with open(f"/proc/sys/net/ipv6/conf/{name}/disable_ipv6", "w") as f:
-            f.write("1")
+        lockdown.no_ipv6(name)
         run("ip", "link", "set", name, "up")
 
 

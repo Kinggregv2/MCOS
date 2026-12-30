@@ -7,6 +7,9 @@ export DEBIAN_FRONTEND=noninteractive
 # nothing starts while the system is being made
 printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d; chmod 755 /usr/sbin/policy-rc.d
 
+# the build's own copy of the package sources (debian.sources has them)
+rm -f /etc/apt/sources.list.d/0000debian.sources
+
 # --- MC-OS's programs and apps
 apt-get -qq update
 apt-get -y -qq --no-install-recommends install /tmp/debs/*.deb

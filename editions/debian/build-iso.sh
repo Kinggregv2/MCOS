@@ -54,7 +54,7 @@ if [[ $stage != iso ]]; then
     rm -rf "$sys/tmp/"* "$sys/etc/apt/apt.conf.d/99build" "$sys/var/lib/apt/lists/"* "$sys/var/cache/apt/"*.bin "$sys/root/.cache"
     ln -sf ../run/systemd/resolve/stub-resolv.conf "$sys/etc/resolv.conf"
     echo "Biggest packages (MiB):"
-    chroot "$sys" dpkg-query -W -f '${Installed-Size} ${Package} ${Version}\n' | sort -rn | head -30 | awk '{printf "%6.0f %s %s\n", $1/1024, $2, $3}'
+    chroot "$sys" dpkg-query -W -f '${Installed-Size} ${Package} ${Version}\n' | sort -rn | awk 'NR <= 30 {printf "%6.0f %s %s\n", $1/1024, $2, $3}'
 fi
 [[ $stage != system ]] || exit 0
 
@@ -95,7 +95,7 @@ printf 'search --file --set=root /live/filesystem.squashfs\nset prefix=($root)/b
 mcopy -i "$img" "$WORK/efi-grub.cfg" ::/EFI/debian/grub.cfg
 out=out/mc-os-debian-$arch.iso
 rm -f "$out"
-xorriso -as mkisofs -quiet -r -J -joliet-long -V MCOS -o "$out" \
+xorriso -as mkisofs -quiet -iso-level 3 -r -J -joliet-long -V MCOS -o "$out" \
     -e boot/grub/efi.img -no-emul-boot -append_partition 2 0xef "$img" -appended_part_as_gpt \
     -partition_offset 16 "$iso"
 ls -lh "$out"

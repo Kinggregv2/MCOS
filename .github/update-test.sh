@@ -46,7 +46,8 @@ next=/var/mcos-test/next
 [ -s $next ] || { say idle; exit 0; }
 n=$(cat $next); rm -f $next
 if [ "$n" = 2 ]; then  # can the package manager put a kernel on the separate /boot?
-    /usr/libexec/mcos-sandbox/muvm --help >/tmp/muvm.log 2>&1 && say "sandbox launcher=ok" || { say "sandbox launcher=failed"; cat /tmp/muvm.log >/dev/console; }
+    { ldd /usr/libexec/mcos-sandbox/muvm; ldd /usr/lib/mcos-sandbox/host/*.so*; ls -l /dev/kvm /usr/lib/mcos-sandbox/host; runuser -u mcos -- /usr/libexec/mcos-sandbox/muvm --help; } >/tmp/muvm.log 2>&1 &&
+        ! grep -q 'not found' /tmp/muvm.log && say "sandbox launcher=ok" || { say "sandbox launcher=failed"; sed 's/^/MCOS-LOG: /' /tmp/muvm.log >/dev/console; }
     runuser -u mcos -- env XDG_RUNTIME_DIR=/run/user/$(id -u mcos) podman unshare grep -c . /proc/self/uid_map >/tmp/podman.log 2>&1 && say "containers=ok" || { say "containers=failed"; cat /tmp/podman.log >/dev/console; }
     # (its text is UTF-16 in the program)
     say "secure delete=$(LC_ALL=C grep -laP 's\x00e\x00c\x00u\x00r\x00e\x00-\x00d' /usr/lib/*/libdolphinprivate.so.* /usr/bin/dolphin 2>/dev/null | wc -l) dolphin=$(dpkg-query -W -f '${Version}' dolphin)"
@@ -100,13 +101,12 @@ start() {
         -drive file="$disk/disk.qcow2",if=virtio,format=qcow2 -nic user,model=virtio-net-pci \
         -serial "file:$out/$name.log" -qmp "unix:$sock,server,nowait" -pidfile "$work/$name.pid" &
     pid=$!
-    sleep $((25 * slow)); type_password "$sock"; unlocks=1
     while (( t < limit )); do
         sleep 5; t=$((t + 5))
         kill -0 $pid 2>/dev/null || { [[ $want == off ]] && rc=0; break; }
-        # it restarted by itself: the password again
-        asks=$(plain "$name" | grep -a -c 'Linux version' || true)
-        if (( asks > unlocks )); then sleep $((20 * slow)); type_password "$sock"; unlocks=$asks; fi
+        # (it asks again when it restarted by itself)
+        asks=$(plain "$name" | grep -a -c 'Please unlock disk' || true)
+        if (( asks > unlocks )); then sleep $((3 * slow)); type_password "$sock"; unlocks=$asks; fi
         (( t % 30 )) || shot "$sock" "$name-$(printf %03d $t)s"
         if [[ $want != off ]] && has "$name" "$want"; then rc=0; break; fi
     done

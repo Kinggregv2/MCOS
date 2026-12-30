@@ -151,6 +151,12 @@ python3-keyring
 libnotify-bin
 fwupd
 podman
+crun
+uidmap
+netavark
+aardvark-dns
+fuse-overlayfs
+libvirglrenderer1
 passt
 tor
 xvfb

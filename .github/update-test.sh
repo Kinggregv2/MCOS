@@ -41,13 +41,15 @@ for _ in $(seq 120); do pgrep -x plasmashell >/dev/null && break; sleep 2; done
 sleep 45   # (mcos-update-good has looked by now)
 v=$(cat /usr/share/mcos-test/version 2>/dev/null || echo none)
 say "version=$v desktop=$(pgrep -x plasmashell >/dev/null && echo yes || echo no) try=$(grub-editenv /boot/grub/grubenv list | grep mcos_try || echo off) back=$([ -e /var/lib/mcos/update/went-back ] && echo yes || echo no) fallback=$(grep -c mcos.fallback /proc/cmdline)"
-cat /var/log/mcos-update.log 2>/dev/null | tail -n 60 | sed 's/^/MCOS-LOG: /' >/dev/console
+cat /var/log/mcos-update.log 2>/dev/null | tail -n 60 | cut -c1-160 | sed 's/^/MCOS-LOG: /' >/dev/console
 next=/var/mcos-test/next
 [ -s $next ] || { say idle; exit 0; }
 n=$(cat $next); rm -f $next
 if [ "$n" = 2 ]; then  # can the package manager put a kernel on the separate /boot?
     /usr/libexec/mcos-sandbox/muvm --help >/tmp/muvm.log 2>&1 && say "sandbox launcher=ok" || { say "sandbox launcher=failed"; cat /tmp/muvm.log >/dev/console; }
-    say "secure delete=$(grep -l mcos-secure-delete /usr/lib/*/libdolphinprivate.so.6 /usr/bin/dolphin 2>/dev/null | wc -l) dolphin=$(dpkg-query -W -f '${Version}' dolphin)"
+    runuser -u mcos -- env XDG_RUNTIME_DIR=/run/user/$(id -u mcos) podman unshare grep -c . /proc/self/uid_map >/tmp/podman.log 2>&1 && say "containers=ok" || { say "containers=failed"; cat /tmp/podman.log >/dev/console; }
+    # (its text is UTF-16 in the program)
+    say "secure delete=$(LC_ALL=C grep -laP 's\x00e\x00c\x00u\x00r\x00e\x00-\x00d' /usr/lib/*/libdolphinprivate.so.* /usr/bin/dolphin 2>/dev/null | wc -l) dolphin=$(dpkg-query -W -f '${Version}' dolphin)"
     { apt-get update; apt-get -y install --reinstall "linux-image-$(uname -r)"; } >/tmp/kernel.log 2>&1 && say "kernel=ok" || { say "kernel=failed"; tail -n 20 /tmp/kernel.log >/dev/console; }
 fi
 cp /var/mcos-test/mcos-test_"$n"_all.deb /tmp/

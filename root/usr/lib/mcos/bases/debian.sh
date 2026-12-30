@@ -147,9 +147,14 @@ base_fallback_restore() {
         [[ -d $new/usr/lib/modules/$k/kernel ]] ||
             rm -f "/boot/vmlinuz-${k:?}" "/boot/initrd.img-${k:?}" "/boot/config-${k:?}" "/boot/System.map-${k:?}"
     done
-    for d in dev proc sys run boot; do mount --rbind "/$d" "$new/$d" && mount --make-rslave "$new/$d"; done
-    chroot "$new" update-grub || rc=1
-    for d in boot run sys proc dev; do umount -R -l "$new/$d"; done
+    # (its own mount: update-grub looks up which drive "/" is on)
+    local at=/run/mcos-new
+    mkdir -p "$at"
+    mount -o "subvol=/$(basename "$new")" "$(findmnt -no SOURCE / | sed 's/\[.*//')" "$at" || return 1
+    for d in dev proc sys run boot; do mount --rbind "/$d" "$at/$d" && mount --make-rslave "$at/$d"; done
+    chroot "$at" update-grub || rc=1
+    for d in boot run sys proc dev; do umount -R -l "$at/$d"; done
+    umount "$at"; rmdir "$at"
     base_fallback_disarm
     return $rc
 }

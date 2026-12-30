@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Right-click > "Send to another box": the desktop asks which box, this box never finds out
+# Right-click > "Send to…": the main system asks the user where to, this box never finds out
 import json, os, socket, sys
 for path in sys.argv[1:]:
     if not os.path.isfile(path):

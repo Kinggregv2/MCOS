@@ -24,8 +24,10 @@ COLOURS = {  # name: (red, green, blue), white text is readable on all of them
     "red": (176, 32, 40), "orange": (178, 84, 8), "green": (38, 124, 52), "teal": (0, 118, 122),
     "blue": (32, 92, 178), "purple": (118, 58, 166), "pink": (176, 42, 118), "grey": (88, 92, 98),
 }
-KINDS = {"normal": "Internet", "tor": "Internet through Tor"}
+KINDS = {"normal": "Internet", "tor": "Internet through Tor", "vpn": "Internet through a VPN"}
 NO_NET = "none"  # a box without any bridge
+PICTURE_SIDE = 8192  # the biggest picture that goes from a box to the main system
+PICTURE_FILE = 200 << 20
 
 
 def ask(request, progress=None):

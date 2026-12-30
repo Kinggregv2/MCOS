@@ -13,6 +13,12 @@ separate virtual machines ("boxes"), and only their windows show on the desktop.
 - **Bridges** are the ways to the internet: make as many as you like, each box picks one. All of them leave through
   the internet box, so the router sees one device. Every Tor bridge has its own Tor, and with more than one,
   Tor's exits are divided (`guest/bridges.py`), so no two bridges come out at the same address.
+- **VPN bridges** use the WireGuard file that VPN companies give out (Surfshark, Proton VPN, NordVPN, IVPN and
+  others). `host/vpnfile.py` only takes the keys and addresses from it. When the VPN stops, its boxes have no
+  internet; there's no way around it in the firewall or the routes.
+- **Files to other boxes and to the main system**: right-click a file in a box, "Send to…"; the main system asks where
+  to. For the main system, pictures are opened in a new box that's deleted right after, and only their pixels come
+  back (`host/receive.py`). Text is checked to be text. Anything else goes into a zip, after a warning.
 - **The internet box** owns the network card. `mcos-boxes no-internet on` takes the internet away from the main
   system; its updates then come through that box, and apt checks Debian's signatures as always.
 

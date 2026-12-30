@@ -27,6 +27,7 @@ FOLDERS = ["/usr/local/share/applications", "/usr/share/applications", "/var/lib
 # what a Debian system may download from through the internet box's proxy
 SERVERS = re.compile(r"(deb|security|ftp\.[a-z]{2}|cdn-fastly\.deb)\.debian\.org")
 apt_lock = threading.Lock()
+PICTURE_SIDE = 8192
 config = {}
 
 
@@ -75,6 +76,28 @@ def icon(theme, name):
     except Exception as e:  # noqa: BLE001 - a broken icon isn't worth more than this line
         print(f"icon {name}: {e}")
         return None
+
+
+def picture(data, send):
+    """Opens a picture and gives back its pixels, in a box that exists only for this."""
+    from gi.repository import GdkPixbuf
+    path = "/tmp/picture"
+    with open(path, "wb") as f:
+        f.write(data)
+    try:
+        kind, w, h = GdkPixbuf.Pixbuf.get_file_info(path)
+        if kind and max(w, h) > PICTURE_SIDE:
+            pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, PICTURE_SIDE, PICTURE_SIDE, True)
+        elif kind and kind.is_scalable() and 0 < max(w, h) < 3840:  # a drawing is sharp at any size
+            pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 3840, 3840, True)
+        else:
+            pix = GdkPixbuf.Pixbuf.new_from_file(path)
+    except Exception as e:  # noqa: BLE001
+        print("picture:", e)
+        raise RuntimeError("This file isn't a picture, or it's damaged.") from None
+    pix = (pix.apply_embedded_orientation() or pix).add_alpha(False, 0, 0, 0)
+    w, h, row, pixels = pix.get_width(), pix.get_height(), pix.get_rowstride(), pix.get_pixels()
+    send({"picture": [w, h]}, b"".join(pixels[y * row:y * row + w * 4] for y in range(h)))
 
 
 def apps():
@@ -324,6 +347,12 @@ def handle(req, send, f):
         return run("nmcli", "-t", "networking", "connectivity", "check").stdout.strip()
     if do == "bridges":
         return bridges.apply(config["trunk"], req["bridges"])
+    if do == "vpn-ready":
+        return bridges.vpn_status().get(int(req["number"]), False)
+    if do == "vpn-status":
+        return bridges.vpn_status()
+    if do == "picture":
+        return picture(f.read(req["size"]), send)
     if do == "tor-ready":
         return bridges.ready(int(req["number"]))
     if do == "time":
@@ -344,8 +373,9 @@ def serve_request(conn, peer):
             return
         f = conn.makefile("rb")
 
-        def send(answer):
+        def send(answer, after=b""):
             conn.sendall(json.dumps(answer).encode() + b"\n")
+            conn.sendall(after)
         try:
             line = f.readline(1 << 20)
             if not line:

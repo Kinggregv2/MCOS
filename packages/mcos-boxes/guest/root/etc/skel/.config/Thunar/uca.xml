@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<actions><action><icon>document-send</icon><name>Send to another box…</name><unique-id>mcos-send</unique-id>
-<command>mcos-box-send %F</command><description>The desktop asks which box</description><patterns>*</patterns>
+<actions><action><icon>document-send</icon><name>Send to…</name><unique-id>mcos-send</unique-id>
+<command>mcos-box-send %F</command><description>The main system asks where to</description><patterns>*</patterns>
 <audio-files/><image-files/><other-files/><text-files/><video-files/></action></actions>

@@ -8,6 +8,9 @@ separate virtual machines ("boxes"), and only their windows show on the desktop.
 - **Windows** come over vsock through waypipe (locked in with bubblewrap) and `host/wlfilter.py`, which only lets
   known messages through, forces a title bar in the box's colour and keeps copied text inside its box until
   Meta+Shift+V.
+- **Bridges** are the ways to the internet: make as many as you like, each box picks one. All of them leave through
+  the internet box, so the router sees one device. Every Tor bridge has its own Tor, and with more than one,
+  Tor's exits are divided (`guest/bridges.py`), so no two bridges come out at the same address.
 - **The internet box** owns the network card. `mcos-boxes no-internet on` takes the internet away from the main
   system; its updates then come through that box, and apt checks Debian's signatures as always.
 

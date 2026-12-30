@@ -24,7 +24,7 @@ import time
 
 import lockdown
 from common import (
-    AGENT_PORT, APP_ID, COLOURS, ID, INTERNET, NETS, PACKAGE, PROXY_PORT, SHARE, SOCKET, clean,
+    AGENT_PORT, APP_ID, COLOURS, ID, INTERNET, KINDS, NO_NET, PACKAGE, PROXY_PORT, SHARE, SOCKET, clean,
 )
 
 DATA = "/var/lib/mcos-boxes"
@@ -35,8 +35,12 @@ APT_PORT = 3142        # the main system's apt
 BOX_APT_PORT = 5002    # apt of boxes without internet
 HOST_CID, ANY_CID = 2, 0xFFFFFFFF
 FILE_LIMIT = 64 << 30
+AGENT = 2  # goes up when the internet box has to be made again from the newest image
+BRIDGE = "br-mcos"
+TOR_LIMIT = 25
 
 lock = threading.RLock()
+telling = threading.Lock()
 starting = {}      # id: Lock, so two clicks don't start a box twice
 installing = set()  # ids of boxes without internet that may reach Debian's servers right now
 
@@ -115,11 +119,106 @@ def new_disk(path, *args):
     os.chmod(path, 0o600)
 
 
+# --- bridges: networks the user makes, boxes pick one. Two are always there, "normal" and "tor".
+def all_bridges():
+    try:
+        with open(f"{DATA}/bridges.json") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return [{"id": "normal", "name": "Internet", "kind": "normal", "number": 1},
+                {"id": "tor", "name": "Tor", "kind": "tor", "number": 2}]
+
+
+def save_bridges(bridges):
+    path = f"{DATA}/bridges.json"
+    with open(path + ".new", "w") as f:
+        json.dump(bridges, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".new", path)
+
+
+def find_bridge(which):
+    for b in all_bridges():
+        if b["id"] == which:
+            return b
+    raise Problem("That internet bridge doesn't exist any more. Pick another one in the box's settings.")
+
+
+def bridge_name(name, bridges, besides=None):
+    name = clean(name, 30)
+    if not name:
+        raise Problem("Give the bridge a name first.")
+    if name.lower() == NO_NET or any(b["name"].lower() == name.lower() for b in bridges if b["id"] != besides):
+        raise Problem(f"There already is a bridge called {name}.")
+    return name
+
+
+def add_bridge(name, kind):
+    if kind not in KINDS:
+        raise Problem("A bridge goes to the internet directly or through Tor.")
+    with lock:
+        bridges = all_bridges()
+        name = bridge_name(name, bridges)
+        if kind == "tor" and sum(b["kind"] == "tor" for b in bridges) >= TOR_LIMIT:
+            raise Problem(f"There can be {TOR_LIMIT} Tor bridges at most.")
+        number = next((n for n in range(3, 251) if n not in {b["number"] for b in bridges}), None)
+        if number is None:
+            raise Problem("There can't be more bridges.")
+        bridge = {"id": f"b{number}", "name": name, "kind": kind, "number": number}
+        save_bridges(bridges + [bridge])
+    return bridge
+
+
+def rename_bridge(which, name):
+    with lock:
+        find_bridge(which)
+        bridges = all_bridges()
+        name = bridge_name(name, bridges, which)
+        for b in bridges:
+            if b["id"] == which:
+                b["name"] = name
+        save_bridges(bridges)
+
+
+def remove_bridge(which):
+    with lock:
+        bridge = find_bridge(which)
+        if bridge["number"] <= 2:
+            raise Problem("This bridge is always there. You can rename it.")
+        users = [c["label"] for c in all_boxes() if c["net"] == which and c["id"] != INTERNET]
+        if users:
+            raise Problem(f"{', '.join(users)} still uses this bridge. Pick another one in the box's settings first."
+                          if len(users) == 1 else
+                          f"{', '.join(users)} still use this bridge. Pick another one in their settings first.")
+        save_bridges([b for b in all_bridges() if b["id"] != which])
+    for c in all_boxes():  # running since before its settings were changed
+        run("bridge", "vlan", "del", "dev", f"mbox{c['cid']}", "vid", str(bridge["number"]), check=False)
+
+
+def bridges_for_internet():
+    used = {c["net"] for c in all_boxes() if c["id"] != INTERNET}
+    return [{"number": b["number"], "kind": b["kind"], "used": b["id"] in used} for b in all_bridges()]
+
+
+def tell_internet():
+    """The internet box makes a network for every bridge, also while boxes are running."""
+    def tell():
+        try:
+            with telling:
+                if running(INTERNET):
+                    call(load(INTERNET), {"do": "bridges", "bridges": bridges_for_internet()}, timeout=60)
+        except (OSError, ValueError, EOFError, Problem) as e:
+            print("bridges:", e, file=sys.stderr)  # it's told again when a box starts
+    threading.Thread(target=tell, daemon=True).start()
+
+
 def make_root(conf):
     conf["image"] = base_image()
     path = f"{folder(conf['id'])}/root.qcow2"
     if os.path.exists(path):
         os.unlink(path)
+    conf["agent"] = AGENT
     new_disk(path, "-b", conf["image"], "-F", "qcow2", path)
 
 
@@ -127,8 +226,10 @@ def create(label, colour="blue", net="normal", throwaway=False, box=None):
     label = clean(label, 30)
     if not label:
         raise Problem("Give the box a name first.")
-    if colour not in COLOURS or net not in NETS:
-        raise Problem("That colour or internet choice doesn't exist.")
+    if colour not in COLOURS:
+        raise Problem("That colour doesn't exist.")
+    if net != NO_NET:
+        find_bridge(net)
     with lock:
         boxes = all_boxes()
         if any(b["label"].lower() == label.lower() for b in boxes):
@@ -183,26 +284,31 @@ def memory(conf):
     if conf.get("memory"):
         return conf["memory"]
     if conf["id"] == INTERNET:
-        return 768
+        # with a real network card this memory is taken for good, so it's only as much as the Tors need
+        return 1024 + 100 * sum(b["kind"] == "tor" for b in all_bridges())
     total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") >> 20
     return max(1536, min(8192, total // 2))  # memory a box isn't using goes back to the computer
 
 
-def tap(name, bridge, isolated):
+def tap(name, bridge, number=None):
+    """A box's network cable. Boxes on a numbered bridge only reach the internet box, never each other."""
     run("ip", "link", "del", name, check=False)
     run("ip", "tuntap", "add", "dev", name, "mode", "tap", "user", USER)
     lockdown.no_ipv6(name)
-    run("ip", "link", "set", name, "master", bridge, "up")
-    if isolated:  # boxes can only talk to the internet box, never to each other
+    run("ip", "link", "set", name, "master", bridge)
+    if number:
         run("bridge", "link", "set", "dev", name, "isolated", "on")
+        run("bridge", "vlan", "add", "dev", name, "vid", str(number), "pvid", "untagged")
+    run("ip", "link", "set", name, "up")
 
 
-def bridges():
-    for name in ("br-boxes", "br-tor"):
-        if not os.path.isdir(f"/sys/class/net/{name}"):
-            run("ip", "link", "add", name, "type", "bridge", "stp_state", "0", "mcast_snooping", "0")
-        lockdown.no_ipv6(name)
-        run("ip", "link", "set", name, "up")
+def virtual_switch():
+    """All bridges are VLANs on one switch: a box's port belongs to its bridge only, whatever it sends."""
+    if not os.path.isdir(f"/sys/class/net/{BRIDGE}"):
+        run("ip", "link", "add", BRIDGE, "type", "bridge", "stp_state", "0", "mcast_snooping", "0",
+            "vlan_filtering", "1", "vlan_default_pvid", "0")
+    lockdown.no_ipv6(BRIDGE)
+    run("ip", "link", "set", BRIDGE, "up")
 
 
 def network(conf):
@@ -214,23 +320,22 @@ def network(conf):
                      "-device", f"virtio-net-pci,netdev={dev},mac={mac},romfile="])
 
     if conf["id"] == INTERNET:
-        tap("mbox-in", "br-boxes", False)
-        tap("mbox-tor", "br-tor", False)
+        tap("mbox-in", BRIDGE)
+        run("bridge", "vlan", "add", "dev", "mbox-in", "vid", "1-250")
         card("in", "mbox-in", "52:54:00:4d:43:01")
-        card("tor", "mbox-tor", "52:54:00:4d:43:02")
         if lockdown.enabled():
             cards, wired = lockdown.take_cards(USER)
             for address in cards:
                 args += ["-device", f"vfio-pci,host={address}"]
             for n, name in enumerate(wired):
-                tap(f"mbox-w{n}", lockdown.bridge_for(name), False)
+                tap(f"mbox-w{n}", lockdown.bridge_for(name))
                 card(f"w{n}", f"mbox-w{n}", f"52:54:00:4d:57:{n:02x}")
         else:  # on a normal Debian: through the main system's internet, without touching it
             args += ["-netdev", "user,id=wan", "-device", "virtio-net-pci,netdev=wan,mac=52:54:00:4d:57:ff,romfile="]
             own = True
-    elif conf["net"] != "none":
+    elif conf["net"] != NO_NET:
         name = f"mbox{conf['cid']}"
-        tap(name, "br-tor" if conf["net"] == "tor" else "br-boxes", True)
+        tap(name, BRIDGE, find_bridge(conf["net"])["number"])
         card("net", name, f"52:54:00:4d:{conf['cid'] >> 8:02x}:{conf['cid'] & 255:02x}")
     return args, own
 
@@ -271,8 +376,16 @@ def start(box, progress=None):
     with lock:
         guard = starting.setdefault(box, threading.Lock())
     with guard:
+        conf = load(box)
+        if box == INTERNET and conf.get("agent", 1) < AGENT:  # made by an older MC-OS Boxes
+            stop(box)
+            make_root(conf)
+            save(conf)
+            tidy_images()
+        if box != INTERNET and conf["net"] != NO_NET:
+            find_bridge(conf["net"])
         if not running(box):
-            if box != INTERNET and conf["net"] != "none":
+            if box != INTERNET and conf["net"] != NO_NET:
                 start(INTERNET)
             if progress:
                 progress({"text": f"Starting {conf['label']}…"})
@@ -282,7 +395,8 @@ def start(box, progress=None):
         while True:
             try:
                 call(conf, {"do": "setup", "id": box, "name": conf["label"], "zone": zone(),
-                            "internet": box == INTERNET, "net": conf["net"]}, timeout=60)
+                            "internet": box == INTERNET, "net": conf["net"],
+                            "bridges": bridges_for_internet() if box == INTERNET else []}, timeout=60)
                 return conf
             except (OSError, ValueError, EOFError) as e:
                 if not running(box):
@@ -291,6 +405,23 @@ def start(box, progress=None):
                     raise Problem(f"{conf['label']} is running, but doesn't answer. Restart it, and if that "
                                   "doesn't help, reset it (its files are kept).") from e
                 time.sleep(0.3)
+
+
+def wait_for_tor(conf, progress):
+    """A Tor bridge needs a while to connect; without this a browser's first page would be an error."""
+    bridge = None if conf["net"] == NO_NET else find_bridge(conf["net"])
+    if not bridge or bridge["kind"] != "tor":
+        return
+    internet = start(INTERNET)
+    for n in range(90):
+        try:
+            if call(internet, {"do": "tor-ready", "number": bridge["number"]}, timeout=30):
+                return
+        except (OSError, ValueError, EOFError):
+            pass
+        if n == 0 and progress:
+            progress({"text": f"{bridge['name']} is connecting to Tor…"})
+        time.sleep(1)
 
 
 def stop(box):
@@ -359,11 +490,13 @@ def call(conf, request, progress=None, timeout=None, body=None):
 
 def with_packages(box, request, progress):
     conf = start(box, progress)
-    if conf["net"] == "none" and box != INTERNET:
+    if conf["net"] == NO_NET and box != INTERNET:
         # only while installing, only to Debian's servers, through the internet box
         start(INTERNET)
         with lock:
             installing.add(box)
+    else:
+        wait_for_tor(conf, progress)
     try:
         return call(conf, request, progress)
     finally:
@@ -381,12 +514,24 @@ def packages(names):
 def handle(req, progress, conn):
     do, box = req.get("do"), req.get("box")
     if do == "list":
-        return {"boxes": [{**c, "running": running(c["id"])} for c in all_boxes()],
+        return {"boxes": [{**c, "running": running(c["id"])} for c in all_boxes()], "bridges": all_bridges(),
                 "locked": lockdown.enabled(), "problem": lockdown.problem()}
     if do == "create":
-        return create(req.get("label"), req.get("colour", "blue"), req.get("net", "normal"), req.get("throwaway"))
+        conf = create(req.get("label"), req.get("colour", "blue"), req.get("net", "normal"), req.get("throwaway"))
+        tell_internet()
+        return conf
     if do == "remove":
-        return remove(box)
+        remove(box)
+        return tell_internet()
+    if do in ("bridge-add", "bridge-rename", "bridge-remove"):
+        if do == "bridge-add":
+            answer = add_bridge(req.get("name"), req.get("kind"))
+        elif do == "bridge-rename":
+            answer = rename_bridge(req.get("bridge"), req.get("name"))
+        else:
+            answer = remove_bridge(req.get("bridge"))
+        tell_internet()
+        return answer
     if do == "start":
         return start(box, progress)["id"]
     if do == "stop":
@@ -394,7 +539,7 @@ def handle(req, progress, conn):
     if do == "set":
         with lock:
             conf = load(box)
-            for key, ok in (("colour", COLOURS.__contains__), ("net", NETS.__contains__),
+            for key, ok in (("colour", COLOURS.__contains__), ("net", lambda v: v == NO_NET or find_bridge(v)),
                             ("fullscreen", lambda v: isinstance(v, bool)),
                             ("memory", lambda v: isinstance(v, int) and 512 <= v <= 262144)):
                 if key in req:
@@ -402,6 +547,7 @@ def handle(req, progress, conn):
                         raise Problem("That setting isn't possible.")
                     conf[key] = req[key]
             save(conf)
+        tell_internet()
         return conf
     if do == "apps":
         return call(start(box, progress), {"do": "apps"}, timeout=120)
@@ -409,7 +555,9 @@ def handle(req, progress, conn):
         app = str(req.get("app"))
         if not APP_ID.fullmatch(app):
             raise Problem("That program doesn't exist.")
-        return call(start(box, progress), {"do": "launch", "app": app}, timeout=60)
+        conf = start(box, progress)
+        wait_for_tor(conf, progress)
+        return call(conf, {"do": "launch", "app": app}, timeout=60)
     if do in ("install", "uninstall"):
         names = packages(req.get("packages"))
         out = with_packages(box, {"do": do, "packages": names}, progress)
@@ -562,7 +710,7 @@ def main():
     pwd.getpwnam(USER)
     for module in ("vhost_vsock", "tun", "bridge"):
         run("modprobe", module, check=False)
-    bridges()
+    virtual_switch()
     # whoever may use sudo on this computer may use the boxes
     for who in grp.getgrnam("sudo").gr_mem:
         if who not in grp.getgrnam("mcos-boxes").gr_mem:

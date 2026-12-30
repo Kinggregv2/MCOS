@@ -6,8 +6,9 @@
     mcos-boxes launch BOX PROGRAM       start a program in a box
     mcos-boxes throwaway [PROGRAM]      a new box that's deleted when its last window closes
     mcos-boxes paste                    let the window in front paste, once
-    mcos-boxes list | create NAME [COLOUR] [normal|tor|none] | remove BOX | start BOX | stop BOX
+    mcos-boxes list | create NAME [COLOUR] [BRIDGE|none] | remove BOX | start BOX | stop BOX
     mcos-boxes install BOX PROGRAM... | uninstall BOX PROGRAM... | update [BOX] | reset BOX
+    mcos-boxes bridges | bridge add NAME [normal|tor] | bridge rename BRIDGE NAME | bridge remove BRIDGE
     mcos-boxes no-internet on|off       take the internet away from the main system (needs a restart)
 """
 import os
@@ -15,9 +16,16 @@ import socket
 import sys
 import threading
 
-from common import COLOURS, INTERNET, NETS, ask
+from common import COLOURS, INTERNET, KINDS, NO_NET, ask
 
 NEW_BOXES = [("Personal", "blue", "normal"), ("Private", "purple", "tor"), ("Offline", "grey", "none")]
+
+
+def net_name(net, bridges):
+    if net == NO_NET:
+        return "No internet"
+    b = next((b for b in bridges if b["id"] == net), None)
+    return "No internet: its bridge is gone" if b is None else b["name"] + (" (through Tor)" if b["kind"] == "tor" and "tor" not in b["name"].lower() else "")
 
 
 def gui():
@@ -145,7 +153,7 @@ def gui():
                 self.accept()
 
     class NewBox(QDialog):
-        def __init__(self, parent, box=None):
+        def __init__(self, parent, bridges, box=None):
             super().__init__(parent)
             self.setWindowTitle("Settings" if box else "New box")
             form = QFormLayout(self)
@@ -153,8 +161,8 @@ def gui():
             self.colour, self.net = QComboBox(), QComboBox()
             for c in COLOURS:
                 self.colour.addItem(dot(c), c.capitalize(), c)
-            for k, v in NETS.items():
-                self.net.addItem(v, k)
+            for net in [b["id"] for b in bridges] + [NO_NET]:
+                self.net.addItem(net_name(net, bridges), net)
             self.full = QCheckBox("Its windows may fill the whole screen")
             self.full.setToolTip("Handy for videos. A box that does this could imitate your desktop.")
             if box:
@@ -171,10 +179,91 @@ def gui():
             buttons.rejected.connect(self.reject)
             form.addRow(buttons)
 
+    class Bridges(QDialog):
+        def __init__(self, parent):
+            super().__init__(parent)
+            self.setWindowTitle("Internet bridges")
+            self.resize(480, 420)
+            layout = QVBoxLayout(self)
+            layout.addWidget(plain("Boxes on the same bridge share one internet connection, but can't reach each other. "
+                                   "Every Tor bridge comes out at different addresses than the other Tor bridges."))
+            self.list, self.status = QListWidget(), plain("")
+            self.list.currentItemChanged.connect(lambda *_: self.picked())
+            self.list.itemActivated.connect(lambda _: self.rename())
+            layout.addWidget(self.list)
+            layout.addWidget(self.status)
+            row = QHBoxLayout()
+            layout.addLayout(row)
+            row.addWidget(QPushButton(QIcon.fromTheme("list-add"), "New bridge…", clicked=self.add))
+            self.change = [QPushButton("Rename…", clicked=self.rename), QPushButton("Delete", clicked=self.delete)]
+            for b in self.change:
+                row.addWidget(b)
+            row.addStretch()
+            row.addWidget(QPushButton("Close", clicked=self.accept))
+            self.show_all(parent.boxes, parent.bridges)
+
+        def show_all(self, boxes, bridges):
+            before = self.picked()
+            self.list.clear()
+            for b in bridges:
+                users = [x["label"] for x in boxes if x["net"] == b["id"]]
+                item = QListWidgetItem(f"{net_name(b['id'], bridges)}  •  {', '.join(users) or 'no boxes'}")
+                item.setData(Qt.ItemDataRole.UserRole, b)
+                self.list.addItem(item)
+                if before and before["id"] == b["id"]:
+                    self.list.setCurrentItem(item)
+            self.picked()
+
+        def picked(self):
+            item = self.list.currentItem()
+            b = item and item.data(Qt.ItemDataRole.UserRole)
+            self.change[0].setEnabled(bool(b))
+            self.change[1].setEnabled(bool(b) and b["number"] > 2)
+            return b
+
+        def send(self, request):
+            self.status.setText("")
+            job = Job(request)
+            job.done.connect(lambda _: self.look())
+            job.failed.connect(self.status.setText)
+            job.start()
+
+        def look(self):
+            job = Job({"do": "list"})
+            job.done.connect(lambda a: (self.parent().show_list(a), self.show_all(self.parent().boxes, a["bridges"])))
+            job.failed.connect(self.status.setText)
+            job.start()
+
+        def add(self):
+            d = QDialog(self)
+            d.setWindowTitle("New bridge")
+            form, name, kind = QFormLayout(d), QLineEdit(maxLength=30), QComboBox()
+            for k, v in KINDS.items():
+                kind.addItem(v, k)
+            kind.setCurrentIndex(kind.findData("tor"))
+            form.addRow("Name", name)
+            form.addRow("Goes to", kind)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(d.accept)
+            buttons.rejected.connect(d.reject)
+            form.addRow(buttons)
+            if d.exec():
+                self.send({"do": "bridge-add", "name": name.text(), "kind": kind.currentData()})
+
+        def rename(self):
+            b = self.picked()
+            name, ok = QInputDialog.getText(self, "Rename", "Name of this bridge:", text=b["name"]) if b else ("", False)
+            if ok:
+                self.send({"do": "bridge-rename", "bridge": b["id"], "name": name})
+
+        def delete(self):
+            if b := self.picked():
+                self.send({"do": "bridge-remove", "bridge": b["id"]})
+
     class Wifi(QDialog):
         def __init__(self, parent):
             super().__init__(parent)
-            self.setWindowTitle("Internet")
+            self.setWindowTitle("Wi-Fi")
             self.resize(420, 420)
             layout = QVBoxLayout(self)
             self.status, self.list = plain("Looking for Wi-Fi…"), QListWidget()
@@ -222,7 +311,7 @@ def gui():
             super().__init__()
             self.setWindowTitle("MC-OS Boxes")
             self.resize(760, 520)
-            self.boxes, self.busy = [], False
+            self.boxes, self.bridges, self.busy = [], [], False
             page = QWidget()
             self.setCentralWidget(page)
             layout = QVBoxLayout(page)
@@ -257,7 +346,10 @@ def gui():
             bottom.addWidget(QPushButton(QIcon.fromTheme("list-add"), "New box…", clicked=self.new))
             bottom.addWidget(QPushButton("Throwaway browser", clicked=self.throwaway,
                                          toolTip="A browser in a new box that's deleted when you close it"))
-            self.net_button = QPushButton(QIcon.fromTheme("network-wireless"), "Internet…",
+            bottom.addWidget(QPushButton(QIcon.fromTheme("network-wired"), "Bridges…",
+                                         clicked=lambda: Bridges(self).exec(),
+                                         toolTip="The ways to the internet that boxes can use"))
+            self.net_button = QPushButton(QIcon.fromTheme("network-wireless"), "Wi-Fi…",
                                           clicked=lambda: Wifi(self).exec())
             bottom.addWidget(self.net_button)
             bottom.addStretch()
@@ -286,9 +378,9 @@ def gui():
                 self.first = False
                 return self.first_boxes()
             self.first = False
-            if boxes == self.boxes:
+            if boxes == self.boxes and answer["bridges"] == self.bridges:
                 return None
-            row, self.boxes = max(0, self.list.currentRow()), boxes
+            row, self.boxes, self.bridges = max(0, self.list.currentRow()), boxes, answer["bridges"]
             self.list.blockSignals(True)
             self.list.clear()
             for b in boxes:
@@ -316,7 +408,7 @@ def gui():
             for button in self.box_buttons:
                 button.setEnabled(bool(b) and not self.busy)
             self.title.setText(b["label"] if b else "No boxes yet")
-            self.details.setText("" if not b else NETS[b["net"]] + (
+            self.details.setText("" if not b else net_name(b["net"], self.bridges) + (
                 f"\nInstalled: {', '.join(b['apps'])}" if b["apps"] else "\nNothing extra installed yet"))
 
         def work(self, request, text, finished="", then=None):
@@ -350,7 +442,7 @@ def gui():
             job.start()
 
         def new(self):
-            d = NewBox(self)
+            d = NewBox(self, self.bridges)
             d.colour.setCurrentIndex(len(self.boxes) % len(COLOURS))
             if d.exec():
                 self.work({"do": "create", "label": d.name.text(), "colour": d.colour.currentData(),
@@ -358,7 +450,7 @@ def gui():
 
         def settings(self):
             b = self.box()
-            d = NewBox(self, b)
+            d = NewBox(self, self.bridges, b)
             if d.exec():
                 net = d.net.currentData()
                 note = "Turn the box off and on for the new internet choice." if net != b["net"] and b["running"] else ""
@@ -439,8 +531,20 @@ def command(do, args):
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
             s.sendto(b"paste", f"{os.environ['XDG_RUNTIME_DIR']}/mcos-boxes/paste")
     elif do == "list":
-        for b in ask({"do": "list"})["boxes"]:
-            print(f"{b['id']:24} {'on ' if b['running'] else 'off'}  {b['colour']:7} {NETS[b['net']]}")
+        everything = ask({"do": "list"})
+        for b in everything["boxes"]:
+            print(f"{b['id']:24} {'on ' if b['running'] else 'off'}  {b['colour']:7} {net_name(b['net'], everything['bridges'])}")
+    elif do == "bridges":
+        everything = ask({"do": "list"})
+        for b in everything["bridges"]:
+            users = [x["id"] for x in everything["boxes"] if x["net"] == b["id"] and x["id"] != INTERNET]
+            print(f"{b['id']:8} {b['name']:30} {b['kind']:7} {' '.join(users)}")
+    elif do == "bridge" and args[0] == "add":
+        print(ask({"do": "bridge-add", "name": args[1], "kind": (args[2:] or ["normal"])[0]})["id"])
+    elif do == "bridge" and args[0] == "rename":
+        ask({"do": "bridge-rename", "bridge": args[1], "name": args[2]})
+    elif do == "bridge" and args[0] == "remove":
+        ask({"do": "bridge-remove", "bridge": args[1]})
     elif do == "create":
         box = ask({"do": "create", "label": args[0], "colour": (args[1:] or ["blue"])[0],
                    "net": (args[2:] or ["normal"])[0]})

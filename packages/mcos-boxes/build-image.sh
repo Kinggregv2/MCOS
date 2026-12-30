@@ -22,7 +22,7 @@ s=$work/system
 rm -f "$s/etc/apt/sources.list" "$s"/etc/apt/sources.list.d/0000*
 cp -a --no-preserve=ownership guest/root/. "$s/"
 chmod 440 "$s/etc/sudoers.d/mcos"
-install -m 644 guest/agent.py "$s/usr/lib/mcos-box/agent.py"
+install -m 644 guest/*.py "$s/usr/lib/mcos-box/"
 chroot "$s" bash -euc '
 useradd -m -u 1000 -s /bin/bash -G audio,video user
 passwd -l root >/dev/null

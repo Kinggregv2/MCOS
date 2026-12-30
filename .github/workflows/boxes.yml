@@ -24,20 +24,31 @@ jobs:
           sudo modprobe tun; ls -l /dev/kvm /dev/vhost-vsock /dev/net/tun
       - name: Make the test container
         run: docker build -q -t boxes-test packages/mcos-boxes/tests
-      - name: Make the packages
+      - uses: actions/cache@v4
+        id: images
+        with:
+          path: |
+            out/base.qcow2
+            test/base.qcow2
+          key: boxes-image-${{ hashFiles('packages/mcos-boxes/build-image.sh', 'packages/mcos-boxes/guest/**') }}
+      - name: Make the box images
+        if: steps.images.outputs.cache-hit != 'true'
         run: |
-          sudo mkdir -p out test /mnt/work
+          mkdir -p out test; sudo mkdir -p /mnt/work
           image() { sudo docker run --rm --privileged -e MCOS_BOX_TEST="$1" -v "/mnt/work:/work" -v "$PWD:/src" debian:trixie \
               bash -c "apt-get update -qq; WORK=/work/w$1 /src/packages/mcos-boxes/build-image.sh /src/$2/base.qcow2"; }
           image 1 test >image-test.log 2>&1 & t=$!
           image "" out >image.log 2>&1 || { tail -40 image.log; exit 1; }
           wait $t || { tail -40 image-test.log; exit 1; }
-          tail -3 image.log
+          tail -3 image.log; sudo chmod 644 */base.qcow2
+      - name: Make the packages
+        run: |
+          sudo mkdir -p /mnt/work
           for d in out test; do
             sudo docker run --rm -v "$PWD:/src" debian:trixie bash -c "apt-get update -qq; apt-get install -y -qq python3 \
               libwayland-dev wayland-protocols >/dev/null; /src/packages/mcos-boxes/build-debs.sh /src/$d"
           done
-          sudo rm -f out/base.qcow2; ls -lh out test
+          ls -lh out test
       - name: Try it with real boxes
         run: |
           mkdir -p results; chmod 777 results

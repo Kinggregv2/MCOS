@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon, QImage
@@ -50,6 +51,10 @@ def splice(a, b):
 
 
 # --- windows
+# --die-with-parent means the thread that started it, so this one thread, which never ends, starts them all
+STARTER = ThreadPoolExecutor(1)
+
+
 class Windows:
     """For each box: the window filter, and waypipe locked in with nothing but that filter."""
     def __init__(self, box):
@@ -61,13 +66,14 @@ class Windows:
         self.filter = subprocess.Popen([sys.executable, f"{LIB}/wlfilter.py", f"{self.dir}/screen", box["id"],
                                         box["label"], *extra])
         self.wait(f"{self.dir}/screen")
-        self.waypipe = subprocess.Popen(
+        self.waypipe = STARTER.submit(
+            subprocess.Popen,
             ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", "/usr", "/usr",
              "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/bin", "/bin",
              "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", self.dir, "/box",
              "--setenv", "XDG_RUNTIME_DIR", "/box", "--setenv", "WAYLAND_DISPLAY", "screen",
              "--setenv", "PATH", "/usr/bin",
-             "waypipe", "--no-gpu", "--compress", "none", "--socket", "/box/pipe", "client"])
+             "waypipe", "--no-gpu", "--compress", "none", "--socket", "/box/pipe", "client"]).result()
 
     @staticmethod
     def wait(path):
@@ -256,8 +262,8 @@ class Session(QObject):
 
     # --- keeping up with the service
     def refresh(self):
-        boxes = [b for b in ask({"do": "list"})["boxes"]]
-        with self.lock:
+        with self.lock:  # also while asking: an older list must not replace a newer one
+            boxes = ask({"do": "list"})["boxes"]
             old, self.boxes = self.boxes, {b["id"]: b for b in boxes}
             shown = [b for b in boxes if b["id"] != INTERNET]
             for box in old.keys() - self.boxes.keys():

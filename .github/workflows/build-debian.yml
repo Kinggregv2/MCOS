@@ -13,13 +13,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # what Debian doesn't have: Dolphin with "Delete" for good, MC-OS Sandbox's VM launcher
+  parts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: |
+            mcos-repo
+            root/usr/libexec/mcos-sandbox
+            root/usr/lib/mcos-sandbox
+          key: debian-parts-${{ hashFiles('packages/dolphin/**', 'packages/muvm/**', '.github/build-muvm.sh', '.github/build-dolphin-deb.sh') }}
+      - name: Build them in a Debian container
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo docker run --rm -v "$PWD":/src -w /src debian:trixie bash -euc '
+            sed -i "s/^Types: deb$/Types: deb deb-src/" /etc/apt/sources.list.d/debian.sources
+            printf "Types: deb\nURIs: https://deb.debian.org/debian\nSuites: trixie-backports\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n" >/etc/apt/sources.list.d/backports.sources
+            apt-get -qq update; apt-get -y -qq install ca-certificates git >/dev/null; apt-get -qq update
+            .github/build-dolphin-deb.sh
+            .github/build-muvm.sh'
+          sudo chown -R "$USER" mcos-repo root
+      - name: Hand them to the ISO
+        run: tar -cf parts.tar mcos-repo root/usr/libexec/mcos-sandbox root/usr/lib/mcos-sandbox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debian-parts
+          path: parts.tar
+          retention-days: 7
+
   iso:
+    needs: parts
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: debian-parts
+      - run: tar -xf parts.tar && rm parts.tar
 
       # the MC-OS apps' newest releases; MC-OS Update keeps them up to date from there
       - name: Download the MC-OS apps

@@ -1,10 +1,30 @@
 #!/usr/bin/bash
 # Builds MC-OS Sandbox's VM launcher: muvm (github.com/AsahiLinux/muvm) with
 # packages/muvm/mcos-sandbox.patch, into root/ (so it lands on the ISO).
-# Runs in the Fedora build container, before kiwi.
+# Runs in the Fedora build container before kiwi, or in the Debian one before build-iso.sh.
 set -euo pipefail
 MUVM_TAG=muvm-0.7.0
-dnf -y install git cargo rust clang-devel systemd-devel libkrun-devel dbus-tools
+if command -v dnf >/dev/null; then
+    dnf -y install git cargo rust clang-devel systemd-devel libkrun-devel dbus-tools
+else
+    # Debian has no libkrun: built here, and shipped next to muvm with its little kernel
+    LIBKRUN_TAG=v1.19.8 LIBKRUNFW_TAG=v5.6.5
+    apt-get -y -qq install git curl ca-certificates build-essential pkg-config patchelf libclang-dev \
+        libudev-dev libsystemd-dev libvirglrenderer-dev libpipewire-0.3-dev libepoxy-dev libdrm-dev \
+        libcap-ng-dev dbus-bin >/dev/null
+    apt-get -y -qq install -t trixie-backports cargo rustc >/dev/null
+    host=$PWD/root/usr/lib/mcos-sandbox/host
+    rm -rf "$host" /tmp/libkrun /tmp/libkrunfw /tmp/krun
+    mkdir -p "$host" /tmp/libkrunfw
+    git clone -q --depth 1 --branch "$LIBKRUN_TAG" https://github.com/containers/libkrun.git /tmp/libkrun
+    make -C /tmp/libkrun GPU=1 SND=1 NET=1 BLK=1 PREFIX=/tmp/krun install
+    export PKG_CONFIG_PATH=/tmp/krun/lib64/pkgconfig:/tmp/krun/lib/pkgconfig
+    curl -fsSL --retry 3 "https://github.com/containers/libkrunfw/releases/download/$LIBKRUNFW_TAG/libkrunfw-$(uname -m).tgz" |
+        tar -xz -C /tmp/libkrunfw
+    cp -L "$(find /tmp/krun -name 'libkrun.so.1')" "$host/libkrun.so.1"
+    cp -L "$(find /tmp/libkrunfw -name 'libkrunfw.so.5' | head -n1)" "$host/libkrunfw.so.5"
+    patchelf --set-rpath "\$ORIGIN" "$host/libkrun.so.1"
+fi
 src=/tmp/muvm
 rm -rf "$src"
 git clone -q --depth 1 --branch "$MUVM_TAG" https://github.com/AsahiLinux/muvm.git "$src"
@@ -12,6 +32,7 @@ git -C "$src" apply "$PWD/packages/muvm/mcos-sandbox.patch"
 cargo build --release --locked --manifest-path "$src/Cargo.toml"
 
 install -Dm755 "$src/target/release/muvm" root/usr/libexec/mcos-sandbox/muvm
+[[ -z ${host:-} ]] || patchelf --set-rpath /usr/lib/mcos-sandbox/host root/usr/libexec/mcos-sandbox/muvm
 
 # What goes into every sandbox at /opt/mcos-guest: the program that starts the app
 # inside the VM, with the libraries it needs (sandboxes are Ubuntu, Arch or Fedora,

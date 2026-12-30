@@ -141,3 +141,41 @@ base_fallback_restore() {
     base_fallback_disarm
     return $rc
 }
+
+# base_nvidia current|legacy580: the NVIDIA driver from NVIDIA's own Debian packages
+# (Debian's own is too old for new cards and for the backports kernel).
+base_nvidia() {
+    [[ $(uname -m) == x86_64 ]] || return 2
+    local site=https://developer.download.nvidia.com/compute/cuda/repos of kernel_pkg=nvidia-kernel-open-dkms
+    local key=/usr/share/keyrings/mcos-nvidia.gpg
+    of=debian$(base_version)
+    if [[ $1 == legacy580 ]]; then
+        # NVIDIA's 580 is the last one for these cards, and only packed for Debian 12
+        of=debian12 kernel_pkg=nvidia-kernel-dkms
+        printf '%s\n' 'Package: *nvidia* libnv* libcuda* libcudadebugger* nvidia* xserver-xorg-video-nvidia*' \
+            'Pin: version 580.*' 'Pin-Priority: 1001' >/etc/apt/preferences.d/mcos-nvidia
+    fi
+    curl -fsSL --retry 3 -o "$key.new" "$site/$of/x86_64/cuda-archive-keyring.gpg" &&
+        mv "$key.new" "$key" && chmod 644 "$key" || return 1
+    echo "deb [signed-by=$key] $site/$of/x86_64/ /" >/etc/apt/sources.list.d/mcos-nvidia.list
+    _apt update || return 1
+    if [[ $1 == legacy580 ]] && ! apt-cache policy nvidia-driver | grep -q 'Candidate: 580\.'; then
+        _nvidia_undo; return 2
+    fi
+    echo 'options nvidia-drm modeset=1 fbdev=1' >/etc/modprobe.d/mcos-nvidia.conf
+    _apt_retry install linux-headers-amd64 "linux-headers-$(uname -r)" nvidia-driver "$kernel_pkg" || { _nvidia_undo; return 1; }
+    # no driver for this kernel: a black screen at the next start, so back to the open driver
+    if ! dkms status -k "$(uname -r)" | grep -q '^nvidia.*installed'; then
+        _nvidia_undo; return 2
+    fi
+    update-initramfs -u -k all
+}
+_nvidia_undo() {
+    _apt purge '^nvidia-.*' '^libnvidia-.*' '^xserver-xorg-video-nvidia.*'
+    _apt autoremove --purge
+    rm -f /etc/apt/sources.list.d/mcos-nvidia.list /etc/apt/preferences.d/mcos-nvidia /etc/modprobe.d/mcos-nvidia.conf
+    _apt update
+    update-initramfs -u -k all
+}
+# the key dkms signed the driver with, for Secure Boot
+base_module_key() { echo /var/lib/dkms/mok.pub; }

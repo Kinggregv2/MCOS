@@ -48,3 +48,23 @@ base_fallback_prepare() { return 1; }
 base_fallback_arm() { :; }
 base_fallback_disarm() { :; }
 base_fallback_restore() { return 1; }
+
+# base_nvidia current|legacy580: the NVIDIA driver from RPM Fusion, ready for the next start
+base_nvidia() {
+    local fedora pkg=akmod-nvidia
+    [[ $1 == legacy580 ]] && pkg=akmod-nvidia-580xx
+    fedora=$(rpm -E %fedora)
+    if ! rpm -q rpmfusion-nonfree-release >/dev/null; then
+        dnf install -y \
+            "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$fedora.noarch.rpm" \
+            "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$fedora.noarch.rpm" || return 1
+    fi
+    # Don't install a driver that may not support this card.
+    dnf repoquery -q --available "$pkg" | grep -q . || return 2
+    dnf install -y "$pkg" && akmods --force
+}
+# the key the driver is signed with, for Secure Boot
+base_module_key() {
+    [[ -f /etc/pki/akmods/certs/public_key.der ]] || kmodgenca -a >&2
+    echo /etc/pki/akmods/certs/public_key.der
+}

@@ -1,7 +1,8 @@
 #!/usr/bin/bash
 # MC-OS: on first boot, if an NVIDIA GPU is present, install the NVIDIA driver
-# from RPM Fusion. Runs until it succeeds once; the result is kept in $STATE.
+# (Fedora: RPM Fusion, Debian: NVIDIA's own packages). Runs until it succeeds once; the result is kept in $STATE.
 set -uo pipefail
+. /usr/libexec/mcos-base
 
 STATE_DIR=/var/lib/mcos
 STATE=$STATE_DIR/nvidia-setup
@@ -18,37 +19,25 @@ for dev in /sys/bus/pci/devices/*; do
     [[ $(cat "$dev/class") == 0x03* ]] || continue
     id=$(( $(cat "$dev/device") ))
     if (( id >= 0x1e00 )); then
-        driver=akmod-nvidia            # Turing (GTX 16xx / RTX 20xx) and newer
-    elif (( id >= 0x1340 )) && [[ $driver != akmod-nvidia ]]; then
-        driver=akmod-nvidia-580xx      # Maxwell / Pascal / Volta: legacy 580 driver
-    fi                                 # older cards: no supported driver, keep nouveau
+        driver=current    # Turing (GTX 16xx / RTX 20xx) and newer
+    elif (( id >= 0x1340 )) && [[ $driver != current ]]; then
+        driver=legacy580  # Maxwell / Pascal / Volta: legacy 580 driver
+    fi                    # older cards: no supported driver, keep nouveau
 done
 [[ -z $driver ]] && { echo none > "$STATE"; exit 0; }
 
-# Enable RPM Fusion (free + nonfree) if it isn't already.
-fedora=$(rpm -E %fedora)
-if ! rpm -q rpmfusion-nonfree-release >/dev/null; then
-    dnf install -y \
-        "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$fedora.noarch.rpm" \
-        "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$fedora.noarch.rpm" \
-        || fail "could not enable RPM Fusion"
-fi
-
-if ! dnf repoquery -q --available "$driver" | grep -q .; then
-    # Don't install a driver that may not support this card.
-    echo unsupported > "$STATE"; rm -f "$FAILED"; exit 0
-fi
-dnf install -y "$driver" || fail "could not install $driver"
-
-# Build the kernel module now so it is ready at the next boot.
-akmods --force || fail "akmods failed to build the NVIDIA module"
-rm -f "$FAILED"
+# Installing is different on each system: 0 installed, 2 no driver for this card, else failed.
+base_nvidia "$driver"
+case $? in
+    0) rm -f "$FAILED" ;;
+    2) echo unsupported > "$STATE"; rm -f "$FAILED"; exit 0 ;;  # keeps the open driver
+    *) fail "could not install the NVIDIA driver ($driver)" ;;
+esac
 
 # With Secure Boot on, the module's signing key must be enrolled at next boot.
 if mokutil --sb-state 2>/dev/null | grep -q enabled; then
-    [[ -f /etc/pki/akmods/certs/public_key.der ]] || kmodgenca -a
     printf '%s\n%s\n' "$MOK_PASSWORD" "$MOK_PASSWORD" | \
-        mokutil --import /etc/pki/akmods/certs/public_key.der \
+        mokutil --import "$(base_module_key)" \
         && echo pending-secureboot > "$STATE" && exit 0
 fi
 echo pending > "$STATE"

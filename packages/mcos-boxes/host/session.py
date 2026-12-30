@@ -53,7 +53,7 @@ def splice(a, b):
 class Windows:
     """For each box: the window filter, and waypipe locked in with nothing but that filter."""
     def __init__(self, box):
-        self.box, self.open = box, 0
+        self.box, self.open, self.used = box, 0, False
         self.dir = f"{RUN}/{box['id']}"
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir, 0o700)
@@ -294,11 +294,14 @@ class Session(QObject):
             print("window:", e, file=sys.stderr)
             conn.close()
             return
+        since = time.monotonic()
         splice(conn, pipe)
         with self.lock:
             w.open -= 1
-        if box["throwaway"]:  # its last window was closed: everything in it goes
-            time.sleep(8)
+            # the first short connections are only the browser being started
+            w.used |= time.monotonic() - since > 8
+        if box["throwaway"] and w.used:  # its last window was closed: everything in it goes
+            time.sleep(6)
             if w.open == 0:
                 try:
                     ask({"do": "stop", "box": box["id"]})

@@ -59,5 +59,6 @@ timeout "${LIMIT:-1500}" qemu-system-x86_64 -nodefaults -display none -vga none 
     -device virtio-rng-pci -drive "file=$work/pc.qcow2,if=virtio,format=qcow2" -drive "file=$work/debs.img,if=virtio,format=raw,readonly=on" \
     -netdev user,id=n -device pcie-root-port,id=rp1,slot=1 -device e1000e,netdev=n,bus=rp1,romfile= \
     -serial "file:$out/no-internet.log" || true
-tr -d '\r' <"$out/no-internet.log" | grep -aE '^(PASS|FAIL|---|     |ALL-DONE|[0-9a-f]{4}:|[a-z0-9-]+ +(UP|DOWN|UNKNOWN))|mcos-boxes|python3' | tail -n 80
+tr -d '\r' <"$out/no-internet.log" | grep -aE '^(PASS|FAIL|---|     |ALL-DONE|[0-9a-f]{4}:|[a-z0-9-]+ +(UP|DOWN|UNKNOWN))|mcos-boxes|python3' | tail -n 80 || true
+grep -aq ALL-DONE "$out/no-internet.log" || { echo "--- the end of its screen"; tr -cd '\n\040-\176' <"$out/no-internet.log" | tail -n 40; }
 grep -aq ALL-DONE "$out/no-internet.log" && ! grep -aq '^FAIL' "$out/no-internet.log"

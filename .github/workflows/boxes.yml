@@ -24,7 +24,7 @@ jobs:
           sudo modprobe tun; ls -l /dev/kvm /dev/vhost-vsock /dev/net/tun
       - name: Make the test container
         run: docker build -q -t boxes-test packages/mcos-boxes/tests
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: images
         with:
           path: |
@@ -41,6 +41,13 @@ jobs:
           image "" out >image.log 2>&1 || { tail -40 image.log; exit 1; }
           wait $t || { tail -40 image-test.log; exit 1; }
           tail -3 image.log; sudo chmod 644 */base.qcow2
+      - uses: actions/cache/save@v4
+        if: steps.images.outputs.cache-hit != 'true'
+        with:
+          path: |
+            out/base.qcow2
+            test/base.qcow2
+          key: ${{ steps.images.outputs.cache-primary-key }}
       - name: Make the packages
         run: |
           sudo mkdir -p /mnt/work
@@ -59,6 +66,7 @@ jobs:
           timeout 1500 docker exec boxes /tests/e2e.sh || true
           echo "--- session"; tail -n 40 results/session.log || true
           echo "--- service"; grep -E 'python3|mcos-box' results/journal.log | tail -n 60 || true
+          docker exec boxes bash -c 'cd /out; for p in *.png; do convert "$p" -quality 55 "/tmp/$p.jpg"; echo "PICTURE $p $(base64 -w0 "/tmp/$p.jpg")"; done'
           [ "$(cat results/result)" = 0 ]
       - name: The main system really has no internet
         if: always()

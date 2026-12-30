@@ -25,7 +25,7 @@ r = service.call(conf, {"do": "test", "script": script}, timeout=240)
 print(r["out"]); sys.exit(r["code"])
 P
 }
-trap 'journalctl -b --no-pager >/out/journal.log 2>&1; cp /var/lib/mcos-boxes/boxes/*/console.log /out/ 2>/dev/null; for b in /var/lib/mcos-boxes/boxes/*; do cp $b/console.log /out/console-$(basename $b).log; done; echo "$fails failed"; echo $fails >/out/result' EXIT
+trap 'journalctl -b --no-pager >/out/journal.log 2>&1; cp /var/lib/mcos-boxes/boxes/*/console.log /out/ 2>/dev/null; for b in /var/lib/mcos-boxes/boxes/*; do cp $b/console.log /out/console-$(basename $b).log; done; echo "$fails failed"; echo $fails >/out/result; chmod -R a+rX /out' EXIT
 
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /debs/*.deb >/tmp/install.log 2>&1 || { tail -30 /tmp/install.log; bad "packages install"; exit; }
 ok "packages install"
@@ -89,11 +89,12 @@ a = json.loads(s.makefile().readline()); print(a); assert a["ok"] == "x.txt"
 P
 check "in its Downloads folder, whatever its name says" inside bank 'grep -qx secret-file /home/user/Downloads/x.txt'
 check "reset the box" $B reset bank
+check "start it again" $B start bank
 check "the user's files are still there" inside bank 'grep -qx secret-file /home/user/Downloads/x.txt'
 
 check "throwaway browser" $B throwaway
 sleep 20; shot 3-throwaway
-check "its window is there" sh -c 'pgrep -af "wlfilter.py.*throwaway-1"'
+check "the browser runs in it" inside throwaway-1 'pgrep -f firefox-esr'
 inside throwaway-1 'pkill -f firefox'; sleep 25
 refuse "closing it deletes everything in it" test -e /var/lib/mcos-boxes/boxes/throwaway-1
 check "Tor box is made" $B create Private purple tor

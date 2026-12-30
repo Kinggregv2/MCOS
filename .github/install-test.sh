@@ -4,6 +4,7 @@
 # then starts the installed system, types the password at the unlock screen and keeps
 # screenshots of every stage. Fails if the install fails or the drive doesn't start.
 # Usage: install-test.sh <iso> <out-dir>
+# With KEEP_DISK=DIR, the installed drive stays there for update-test.sh.
 # With MCOS_CURRENT_SETUP=1, Setup's files on the ISO are replaced with the ones in root/ while it
 # starts: that tests a change to Setup on an ISO that's already built.
 set -euo pipefail
@@ -138,7 +139,7 @@ seen() {  # seen <regex>: in the installed system's messages, without their colo
     sudo cat "$log" | sed -E 's/\x1b\[[0-9;:?]*[a-zA-Z]//g' | tr -d '\r' >"$work/plain.log"
     grep -a -q -E "$1" "$work/plain.log"
 }
-unlocked='Finished systemd-cryptsetup|Reached target cryptsetup'
+unlocked='Finished systemd-cryptsetup|Reached target cryptsetup|cryptsetup: .*: set up successfully'  # (last: Debian)
 desktop='Reached target graphical'
 login='New session .* of user .?mcos|session opened for user mcos'
 # the first start takes a while; stop waiting once the desktop session has started
@@ -164,6 +165,11 @@ grep -a -i -E "cryptsetup|Reached target (multi-user|graphical)|plasmalogin|sddm
 if (( ! ok )); then
     echo "--- its last 80 lines ---"
     tail -n 80 "$log.txt" | cut -c1-300 || true
+fi
+if (( ok )) && [[ ${KEEP_DISK:-} ]]; then
+    mkdir -p "$KEEP_DISK"
+    sudo mv "$work/disk.qcow2" "$work/vars.fd" "$KEEP_DISK/"
+    sudo chown -R "$USER" "$KEEP_DISK"
 fi
 (( ok )) && echo "install test passed: unlocked, booted, logged in, desktop running"
 (( ok ))

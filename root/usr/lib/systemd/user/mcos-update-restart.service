@@ -1,0 +1,8 @@
+# "Update and restart" in the power menu (/usr/share/mcos/power-menu)
+[Unit]
+Description=MC-OS: update everything, then restart
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/mcos-update --restart-now
+Slice=app.slice

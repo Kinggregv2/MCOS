@@ -142,3 +142,16 @@ Plymouth.SetDisplayPasswordFunction(show_password);
 Plymouth.SetDisplayNormalFunction(show_normal);
 Plymouth.SetMessageFunction(show_message);
 Plymouth.SetHideMessageFunction(hide_message);
+
+# --- installing updates before turning off (/usr/libexec/mcos-update-offline) ----
+update_title = Sprite();
+update_percent = Sprite();
+update_warning = Sprite();
+fun show_update(percent) {
+    set_prompt_visible(0);
+    if (logo_image) logo_sprite.SetOpacity(1);
+    place_centered(update_title, Image.Text("Updating MC OS", 1, 1, 1, 1, "Sans 20"), box_y);
+    place_centered(update_percent, Image.Text(Math.Int(percent) + "%", 1, 1, 1, 1, "Sans 16"), box_y + 46);
+    place_centered(update_warning, Image.Text("Don't turn the computer off", 1, 1, 1, 0.8, TEXT_FONT), box_y + 90);
+}
+Plymouth.SetSystemUpdateFunction(show_update);

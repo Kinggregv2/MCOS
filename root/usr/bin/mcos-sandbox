@@ -54,10 +54,21 @@ GITHUB_APPS = "/usr/libexec/mcos-github-apps"
 TOR_PORT = 9050
 
 FOREIGN_MESSAGE = "This program can only be opened through sandboxing due to unsupported installation media."
-RPM_MESSAGE = "Install this program normally, or open it in a sandbox?"
+NATIVE_MESSAGE = "Install this program normally, or open it in a sandbox?"
+
+
+def native_kind():
+    """The kind of package this system itself uses: rpm or deb."""
+    r = subprocess.run(["/usr/libexec/mcos-base", "kind"], capture_output=True, text=True)
+    return r.stdout.strip() or "rpm"
+
+
+NATIVE = native_kind()
 
 
 def fedora_version():
+    if NATIVE != "rpm":
+        return "latest"
     try:
         with open("/etc/os-release") as f:
             return re.search(r"^VERSION_ID=\"?(\d+)", f.read(), re.M).group(1)
@@ -369,7 +380,7 @@ def launch_command(app_id):
 
     env = dict(os.environ, XDG_RUNTIME_DIR=runtime)
     env["PULSE_SERVER"] = "unix:" + os.path.join(real_runtime, "pulse/native")
-    args = [MUVM, "--root", root, "--gpu-mode", "venus" if nvidia_gpu() else "drm"]
+    args = [MUVM, "--root", root, "--gpu-mode", "venus" if NATIVE == "deb" or nvidia_gpu() else "drm"]
 
     # X11 login cookie, copied into the sandbox so the app may open windows
     xauth = os.environ.get("XAUTHORITY")
@@ -453,7 +464,7 @@ def run_selftest(sandbox):
                           f".mcos-canary-{os.urandom(8).hex()}")
     with open(marker, "w") as f:
         f.write("If a sandbox can read this, it is not sealed off.\n")
-    args = [MUVM, "--root", root, "--gpu-mode", "venus" if nvidia_gpu() else "drm",
+    args = [MUVM, "--root", root, "--gpu-mode", "venus" if NATIVE == "deb" or nvidia_gpu() else "drm",
             "--env", f"MCOS_CANARY={marker}",
             "--passt-socket", closed_network(runtime), "--", "/opt/mcos-guest/selftest"] + commands
 
@@ -565,7 +576,7 @@ class Worker(QDialog):
 
 
 class AskDialog(QDialog):
-    """Sandbox or not (only .rpm may install normally), and which internet."""
+    """Sandbox or not (only this system's own kind may install normally), and which internet."""
 
     def __init__(self, path, kind):
         super().__init__()
@@ -575,7 +586,7 @@ class AskDialog(QDialog):
         self.choice = None
         layout = QVBoxLayout(self)
 
-        title = QLabel(RPM_MESSAGE if kind == "rpm" else FOREIGN_MESSAGE)
+        title = QLabel(NATIVE_MESSAGE if kind == NATIVE else FOREIGN_MESSAGE)
         title.setWordWrap(True)
         title.setStyleSheet("font-weight: bold;")
         layout.addWidget(title)
@@ -597,7 +608,7 @@ class AskDialog(QDialog):
         sandbox = QPushButton(QIcon.fromTheme("mcos-sandbox", QIcon.fromTheme("security-high")), "Open in sandbox")
         buttons.addButton(sandbox, QDialogButtonBox.ButtonRole.AcceptRole)
         sandbox.clicked.connect(lambda: self.pick("sandbox"))
-        if kind == "rpm":
+        if kind == NATIVE:
             normal = QPushButton("Install normally")
             buttons.addButton(normal, QDialogButtonBox.ButtonRole.ActionRole)
             normal.clicked.connect(lambda: self.pick("install"))
@@ -625,8 +636,9 @@ def open_package(path):
     if not ask.exec():
         return 0
     if ask.choice == "install":
-        subprocess.Popen(["plasma-discover", "--local-filename", path], start_new_session=True)
-        remember_source(path, "rpm")
+        installer = ["plasma-discover", "--local-filename"] if NATIVE == "rpm" else ["mcos-store"]
+        subprocess.Popen(installer + [path], start_new_session=True)
+        remember_source(path, "rpm")  # (rpm: this system's own kind)
         return 0
     network = ask.network_choice()
 

@@ -5,6 +5,7 @@
 # current stage for the window.
 set -uo pipefail
 export LANG=C.UTF-8
+. /usr/libexec/mcos-base
 
 stage() { echo "## $*"; }
 
@@ -43,29 +44,37 @@ for app in "$@"; do
     case $app in
         libreoffice)
             stage "Installing LibreOffice…"
-            retry dnf -y install libreoffice-writer libreoffice-calc libreoffice-impress \
+            retry base_install libreoffice-writer libreoffice-calc libreoffice-impress \
                 libreoffice-draw libreoffice-math ;;
         langpacks)
             stage "Installing language packs…"
+            if [[ $BASE_KIND == deb ]]; then  # KDE has every language there already
+                base_installed libreoffice-writer || continue
+                l=${user_lang%%.*}; l=${l,,}; l=${l//_/-}
+                for cand in "libreoffice-l10n-$l" "libreoffice-l10n-${l%%-*}"; do
+                    base_available "$cand" && { retry base_install "$cand" || failed+=("$app"); break; }
+                done
+                continue
+            fi
             pkgs=(kde-l10n)
             # e.g. de_DE.UTF-8 -> langpacks-de_DE or langpacks-de
             l=${user_lang%%.*}
             for cand in "langpacks-$l" "langpacks-${l%%_*}"; do
                 [[ -n $l && $l != C && $l != en* ]] || break
-                if dnf -q repoquery --available "$cand" 2>/dev/null | grep -q .; then
+                if base_available "$cand"; then
                     pkgs+=("$cand"); break
                 fi
             done
-            retry dnf -y install "${pkgs[@]}" ;;
+            retry base_install "${pkgs[@]}" ;;
         discord)
             stage "Installing Discord…"
-            retry dnf -y install discord ;;
+            retry base_install discord ;;
         artcraft)
             stage "Installing the ArtCraft launcher…"
-            retry dnf -y install /usr/share/mcos/packages/artcraft-launcher-*.rpm ;;
+            retry base_install_files /usr/share/mcos/packages/artcraft-launcher-*.rpm ;;
         keepassxc)
             stage "Installing KeePassXC…"
-            retry dnf -y install keepassxc ;;
+            retry base_install keepassxc ;;
         blender)
             stage "Installing Blender…"
             flatpak_install org.blender.Blender ;;

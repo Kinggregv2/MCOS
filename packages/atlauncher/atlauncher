@@ -1,0 +1,9 @@
+#!/usr/bin/bash
+# ATLauncher on MC OS: runs from ~/.local/share/atlauncher, where it updates itself.
+set -eu
+dir="$HOME/.local/share/atlauncher"
+mkdir -p "$dir"
+cd "$dir"
+[ -f ATLauncher.jar ] || cp /usr/share/atlauncher/ATLauncher.jar .
+exec java -Dawt.useSystemAAFontSettings=on -Dswing.aatext=true -jar ATLauncher.jar \
+    --working-dir="$dir" "$@"

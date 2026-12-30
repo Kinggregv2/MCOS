@@ -3,6 +3,7 @@
 # and always available from the app menu. Nothing here is on the ISO: each app is
 # downloaded only when picked.
 
+import glob
 import os
 import subprocess
 import sys
@@ -21,13 +22,13 @@ DONE_MARKER = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser(
 
 # id: (name, what it is, how to tell it is installed)
 APPS = {
-    "libreoffice": ("LibreOffice", "Documents, spreadsheets and presentations", ("rpm", "libreoffice-writer")),
-    "langpacks":   ("Language packs", "MC-OS in your own language", ("rpm", "kde-l10n")),
-    "discord":     ("Discord", "Chat with friends", ("rpm", "discord")),
+    "libreoffice": ("LibreOffice", "Documents, spreadsheets and presentations", ("package", "libreoffice-writer")),
+    "langpacks":   ("Language packs", "MC-OS in your own language", ("package", "kde-l10n")),
+    "discord":     ("Discord", "Chat with friends", ("package", "discord")),
     "steam":       ("Steam", "Games store and launcher", ("flatpak", "com.valvesoftware.Steam")),
     "blender":     ("Blender", "3D modelling and animation", ("flatpak", "org.blender.Blender")),
-    "artcraft":    ("ArtCraft launcher", "Drawing, photo, video and design apps", ("rpm", "artcraft-launcher")),
-    "keepassxc":   ("KeePassXC", "Password manager", ("rpm", "keepassxc")),
+    "artcraft":    ("ArtCraft launcher", "Drawing, photo, video and design apps", ("package", "artcraft-launcher")),
+    "keepassxc":   ("KeePassXC", "Password manager", ("package", "keepassxc")),
 }
 
 # Ticking a group ticks all of its apps.
@@ -44,10 +45,19 @@ if os.uname().machine != "x86_64":
         del APPS[_id]
     GROUPS = [("Art", "Blender", ["blender"]), ("Security", "KeePassXC password manager", ["keepassxc"])]
 
+# No package for this system (ArtCraft on Debian), or nothing to add (Debian's KDE has every language)
+if not glob.glob("/usr/share/mcos/packages/artcraft-launcher-*"):
+    APPS.pop("artcraft", None)
+if subprocess.run(["/usr/libexec/mcos-base", "kind"], capture_output=True, text=True).stdout.strip() == "deb":
+    del APPS["langpacks"]
+GROUPS = [(n, d if len(g := [i for i in ids if i in APPS]) == len(ids) else APPS[g[0]][0], g)
+          for n, d, ids in GROUPS if any(i in APPS for i in ids)]
+OTHER = [i for i in OTHER if i in APPS]
+
 
 def installed(app_id):
     kind, name = APPS[app_id][2]
-    cmd = ["rpm", "-q", name] if kind == "rpm" else ["flatpak", "info", name]
+    cmd = ["/usr/libexec/mcos-base", "installed", name] if kind == "package" else ["flatpak", "info", name]
     try:
         return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     except OSError:
@@ -73,10 +83,7 @@ def open_wifi_settings():
 
 
 def live_session():
-    try:
-        return "rd.live.image" in open("/proc/cmdline").read()
-    except OSError:
-        return False
+    return subprocess.run(["/usr/libexec/mcos-base", "live"]).returncode == 0
 
 
 class AppsWindow(QDialog):

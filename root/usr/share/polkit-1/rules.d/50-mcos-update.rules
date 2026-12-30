@@ -1,4 +1,4 @@
-// MC-OS: the computer's admin users (group wheel) can update and install the
+// MC-OS: the computer's admin users (group wheel, on Debian sudo) can update and install the
 // optional MC-OS apps, and set up the Minecraft server (the console session has no
 // password prompt), without typing their password, when sitting at the computer.
 // Updating apps never asks either (user's ask, Dec 21): MCOS Store updates (only of
@@ -19,7 +19,7 @@ var mcosNoPassword = [
 ];
 polkit.addRule(function(action, subject) {
     if (mcosNoPassword.indexOf(action.id) >= 0 && subject.local && subject.active &&
-        subject.isInGroup("wheel")) {
+        (subject.isInGroup("wheel") || subject.isInGroup("sudo"))) {
         return polkit.Result.YES;
     }
 });

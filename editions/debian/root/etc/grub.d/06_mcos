@@ -1,0 +1,15 @@
+#!/bin/sh
+# MC-OS: after an update the first starts are a trial. Two starts that never reached the
+# desktop: start the copy of the system from before the update (45_mcos) instead.
+[ -s /var/lib/mcos/update/good-kernel ] || exit 0
+cat <<'G'
+if [ "${mcos_try}" = 1 ]; then
+    set mcos_try=2
+    save_env mcos_try
+elif [ "${mcos_try}" = 2 ]; then
+    set mcos_try=3
+    save_env mcos_try
+elif [ "${mcos_try}" = 3 ]; then
+    set default=mcos-before-update
+fi
+G

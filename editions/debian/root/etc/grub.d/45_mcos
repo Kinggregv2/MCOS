@@ -1,0 +1,13 @@
+#!/bin/sh
+# MC-OS: the copy of the system from before the last update, with the kernel that worked then
+kernel=$(cat /var/lib/mcos/update/good-kernel 2>/dev/null) || exit 0
+[ -e "/boot/vmlinuz-$kernel" ] && [ -e "/boot/initrd.img-$kernel" ] || exit 0
+root=$(findmnt -no UUID /)
+boot=$(findmnt -no UUID /boot)
+cat <<G
+menuentry "MC OS (before the last update)" --id mcos-before-update {
+    search --no-floppy --fs-uuid --set=root $boot
+    linux /vmlinuz-$kernel root=UUID=$root ro rootflags=subvol=root-before-update $GRUB_CMDLINE_LINUX_DEFAULT mcos.fallback
+    initrd /initrd.img-$kernel
+}
+G

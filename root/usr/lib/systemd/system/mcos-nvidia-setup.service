@@ -5,6 +5,7 @@ After=network-online.target
 ConditionPathExists=!/var/lib/mcos/nvidia-setup
 # Not on the live ISO, only on installed systems.
 ConditionKernelCommandLine=!rd.live.image
+ConditionKernelCommandLine=!boot=live
 
 [Service]
 Type=oneshot

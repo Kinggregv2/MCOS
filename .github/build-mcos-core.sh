@@ -32,6 +32,7 @@ cp -a root/etc/xdg/mimeapps.list "$stage/etc/xdg/"
 files=$(cd "$stage" && find . -type f -o -type l | sed 's|^\.||' | grep -v '^/etc/xdg/mimeapps.list$' | sort)
 dirs="/usr/share/mcos
 /usr/share/plymouth/themes/mcos
+/usr/share/mcos/power-menu
 /usr/lib/mcos-sandbox
 /usr/libexec/mcos-sandbox"
 
@@ -74,8 +75,8 @@ nmcli general reload conf >/dev/null 2>&1 || :
 %triggerin -- fedora-logos, fedora-release-common, fedora-release-kde, fedora-release-identity-kde
 /usr/libexec/mcos-branding >/dev/null 2>&1 || :
 
-# new or updated Fedora wallpapers/backgrounds get the placeholder too
-%filetriggerin -- /usr/share/backgrounds /usr/share/wallpapers /usr/share/icons/hicolor /usr/share/pixmaps /usr/share/cockpit
+# new or updated Fedora wallpapers/backgrounds get the placeholder too, and KDE's power menu becomes MC OS's
+%filetriggerin -- /usr/share/backgrounds /usr/share/wallpapers /usr/share/icons/hicolor /usr/share/pixmaps /usr/share/cockpit /usr/share/plasma/shells /usr/share/plasma/look-and-feel
 /usr/libexec/mcos-branding >/dev/null 2>&1 || :
 
 %files

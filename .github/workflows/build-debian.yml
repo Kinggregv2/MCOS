@@ -107,9 +107,9 @@ jobs:
       - name: Install test (MC OS Setup into QEMU, then start the installed system)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 ovmf qemu-utils imagemagick socat xorriso cryptsetup-bin >/dev/null
+          sudo apt-get install -y -qq qemu-system-x86 ovmf qemu-utils imagemagick socat xorriso cryptsetup-bin dpkg-dev >/dev/null
           KEEP_DISK=disk .github/install-test.sh out/*.iso install-test
-      - name: Update test (Shut down and update; undoing an update that doesn't start)
+      - name: Update test (Update and restart; undoing an update that doesn't start)
         run: .github/update-test.sh disk install-test
       - name: Upload the install test's screenshots
         if: always()

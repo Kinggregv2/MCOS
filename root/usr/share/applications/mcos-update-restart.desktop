@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Restart and update
-Comment=Install every update, then restart the computer
+Name=Update and restart
+Comment=Update the system, drivers and every app, then restart the computer
 Exec=/usr/bin/mcos-update --restart
 Icon=system-reboot
 Categories=System;

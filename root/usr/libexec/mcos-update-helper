@@ -5,10 +5,9 @@
 #                    versions of installed programs from GitHub (packages downloaded by
 #                    mcos-github-apps), installed only if that program is installed
 #   prepare [--files FILE...]
-#                    download it all without installing, for "Shut down and update"
-#   shut-down | restart
-#                    close the desktop, install what "prepare" downloaded, then turn the
-#                    computer off (or restart): /usr/libexec/mcos-update-offline
+#                    download it all without installing, for "Update and restart"
+#   restart          close the desktop, install what "prepare" downloaded, then restart:
+#                    /usr/libexec/mcos-update-offline
 #   upgrade N        download the MC-OS version based on version N of the system
 #                    (Fedora: installed at restart)
 #   finish-upgrade   restart into the downloaded upgrade
@@ -91,7 +90,7 @@ install_files() {
 }
 
 prepare() {
-    stage "Downloading updates…"
+    stage "Downloading updates… Save your work: everything closes after this."
     rm -rf /var/lib/mcos/update/files /var/lib/mcos/update/ready
     mkdir -p "$STATE/files"
     base_download || return 1
@@ -108,11 +107,10 @@ fi
 case ${1:-} in
     update) update_all ;;
     prepare) prepare ;;
-    shut-down | restart)
+    restart)
         # a system service, so it goes on after the desktop (and this program) is closed
-        [[ $1 == restart ]] && how=reboot || how=poweroff
-        systemctl reset-failed "mcos-update-offline@$how.service" 2>/dev/null
-        systemctl start --no-block "mcos-update-offline@$how.service"
+        systemctl reset-failed mcos-update-offline@reboot.service 2>/dev/null
+        systemctl start --no-block mcos-update-offline@reboot.service
         ;;
     upgrade)
         [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "usage: $0 upgrade VERSION" >&2; exit 2; }
@@ -124,7 +122,7 @@ case ${1:-} in
         ;;
     finish-upgrade) base_upgrade_restart ;;
     *)
-        sed -n '3,16s/^# \{0,1\}//p' "$0" >&2
+        sed -n '3,15s/^# \{0,1\}//p' "$0" >&2
         exit 2
         ;;
 esac

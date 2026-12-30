@@ -47,6 +47,7 @@ interest-noawait /usr/lib/os-release
 interest-noawait /usr/share/desktop-base
 interest-noawait /usr/share/wallpapers
 interest-noawait /usr/share/plasma/look-and-feel
+interest-noawait /usr/share/plasma/shells
 TRIGGERS
 cat >"$top/DEBIAN/postinst" <<'POST'
 #!/bin/sh

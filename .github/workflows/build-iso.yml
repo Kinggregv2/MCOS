@@ -179,7 +179,12 @@ jobs:
       - name: Install test (MC OS Setup into QEMU, then start the installed system)
         run: |
           sudo apt-get install -y -qq xorriso >/dev/null
-          .github/install-test.sh out-build/*.iso install-test
+          KEEP_DISK=${{ matrix.arch == 'x86_64' && 'disk' || '' }} .github/install-test.sh out-build/*.iso install-test
+      - name: Update test (Update and restart)
+        if: matrix.arch == 'x86_64'  # (GitHub's ARM machines are too slow for it)
+        run: |
+          sudo apt-get install -y -qq cryptsetup-bin rpm createrepo-c attr >/dev/null
+          .github/update-test.sh disk install-test fedora
       - name: Upload install test screenshots
         if: always()
         uses: actions/upload-artifact@v4

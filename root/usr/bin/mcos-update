@@ -18,6 +18,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -126,9 +127,13 @@ class UpdateDialog(QDialog):
         lay.addWidget(self.buttons)
 
         self.args = args
-        self.then = {"prepare-shut-down": "shut-down", "prepare-restart": "restart"}.get(args[0])
-        if self.then:  # "Shut down and update": download now, install once the desktop is closed
-            self.args = args = ["prepare"]
+        self.then_restart = args[0] == "prepare"  # "Update and restart": install once the desktop is closed
+        self.cancelled = False
+        if self.then_restart:
+            self.close_btn.setText("Cancel")
+            self.close_btn.setEnabled(True)
+            self.close_btn.clicked.disconnect()
+            self.close_btn.clicked.connect(self.cancel)
         self.files = []  # new versions of programs from GitHub, for the helper to install
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -140,10 +145,19 @@ class UpdateDialog(QDialog):
             self.user_steps = [(p, a) for p, a in ((GITHUB_APPS, ["update"]), (SANDBOX, ["refresh-all"]))
                                if os.access(p, os.X_OK)]
             self.user_steps += [(p, ["update"]) for p in providers()]
+        if args[0] == "prepare" and shutil.which("flatpak"):  # the person's own Flatpak apps
+            self.user_steps.append(("flatpak", ["update", "--user", "-y", "--noninteractive"]))
         self.proc.finished.connect(self.next_step)
         self.next_step()
 
+    def cancel(self):
+        """"Update and restart" isn't wanted after all. What's downloading finishes, unseen."""
+        self.cancelled = True
+        self.hide()
+
     def next_step(self, *_):
+        if self.cancelled:
+            return self.accept()
         if self.user_steps:
             program, step_args = self.user_steps.pop(0)
             self.proc.start(program, step_args)
@@ -186,10 +200,17 @@ class UpdateDialog(QDialog):
 
     def done_running(self, code, _status):
         self.bar.setRange(0, 1); self.bar.setValue(1)
+        if self.cancelled:
+            return self.accept()
+        self.close_btn.setText("Close")
         self.close_btn.setEnabled(True)
-        if code == 0 and self.then:
+        if self.then_restart:
+            self.close_btn.clicked.disconnect()
+            self.close_btn.clicked.connect(self.accept)
+        if code == 0 and self.then_restart:
+            self.close_btn.setEnabled(False)
             self.status.setText("Closing the desktop…")
-            subprocess.Popen(["pkexec", HELPER, self.then])
+            subprocess.Popen(["pkexec", HELPER, "restart"])
         elif code == 0:
             self.finished_ok.emit()
             if self.upgrade_ready:
@@ -255,20 +276,19 @@ class Tray:
         self.tray.setToolTip(f"{APP_NAME}: checking…")
         self.new_version = None
         self.dialog = None
+        self.restart_next = False  # "Update and restart" was picked during a normal update
 
         menu = QMenu()
         self.status_action = QAction("Checking for updates…"); self.status_action.setEnabled(False)
         self.update_action = QAction(icon(["system-software-update"]), "Update everything")
         self.update_action.triggered.connect(self.update_everything)
-        self.off_action = QAction(icon(["system-shutdown"]), "Shut down and update")
-        self.off_action.triggered.connect(lambda: self.update_and("shut-down"))
-        self.restart_action = QAction(icon(["system-reboot"]), "Restart and update")
-        self.restart_action.triggered.connect(lambda: self.update_and("restart"))
+        self.restart_action = QAction(icon(["system-reboot"]), "Update and restart")
+        self.restart_action.triggered.connect(lambda: self.update_and_restart())
         self.upgrade_action = QAction(icon(["system-upgrade", "system-software-update"]), "")
         self.upgrade_action.triggered.connect(self.upgrade_mcos)
         self.upgrade_action.setVisible(False)
         check = QAction(icon(["view-refresh"]), "Check now"); check.triggered.connect(self.check)
-        for a in (self.status_action, self.update_action, self.off_action, self.restart_action, self.upgrade_action):
+        for a in (self.status_action, self.update_action, self.restart_action, self.upgrade_action):
             menu.addAction(a)
         menu.addSeparator(); menu.addAction(check)
         self._menu, self._actions = menu, [check]
@@ -356,20 +376,36 @@ class Tray:
         self.dialog.finished.connect(lambda *_: self.check())
         self.dialog.show()
 
-    def update_and(self, then):
-        """Download every update, then close the desktop, install, and turn off (or restart)."""
-        if self.dialog and self.dialog.isVisible():
+    def update_and_restart(self, ask=True):
+        """Download every update, then close the desktop, install and restart. The power menu
+        doesn't ask again (ask=False): the window can still be cancelled while it downloads."""
+        running = self.dialog and self.dialog.proc.state() != QProcess.ProcessState.NotRunning
+        if running and not self.dialog.then_restart:
+            # a normal update is on its way: right after it
+            if not self.restart_next:
+                self.restart_next = True
+                self.dialog.setWindowTitle(APP_NAME + " (restarts when it's done)")
+                self.dialog.finished_ok.connect(lambda: QTimer.singleShot(0, self.restart_after_update))
+            self.dialog.show(); self.dialog.raise_(); return
+        if running and not self.dialog.cancelled:
             self.dialog.raise_(); return
-        what = "turns off" if then == "shut-down" else "restarts"
-        ok = QMessageBox.question(None, APP_NAME,
-            f"Update everything, then {what.replace('turns off', 'turn off').replace('restarts', 'restart')}?\n\n"
-            "Save your work first: when the updates are downloaded, everything closes, the updates "
-            f"are installed and the computer {what} by itself.")
-        if ok != QMessageBox.StandardButton.Yes:
+        if running:
+            # cancelled, but still downloading: go on with it after all
+            self.dialog.cancelled = False
+            self.dialog.show(); return
+        if ask and QMessageBox.question(None, APP_NAME,
+                "Update everything, then restart?\n\n"
+                "Save your work first: when the updates are downloaded, everything closes, the updates "
+                "are installed and the computer restarts by itself.") != QMessageBox.StandardButton.Yes:
             return
-        self.dialog = UpdateDialog(["prepare-" + then], "Downloading updates…")
+        self.dialog = UpdateDialog(["prepare"], "Downloading updates…")
         self.dialog.finished.connect(lambda *_: self.check())
         self.dialog.show()
+
+    def restart_after_update(self):
+        self.restart_next = False
+        self.dialog.accept()
+        self.update_and_restart(ask=False)
 
     def tell_went_back(self):
         """The last update didn't start, and MC-OS went back to how it was before it."""
@@ -417,7 +453,7 @@ def already_running(message):
 
 def main():
     app = QApplication(sys.argv)
-    ask = next((a[2:] for a in sys.argv[1:] if a in ("--update", "--shut-down", "--restart")), "show")
+    ask = next((a[2:] for a in sys.argv[1:] if a in ("--update", "--restart", "--restart-now")), "show")
     if already_running(ask):
         return
     app.setApplicationName(APP_NAME)
@@ -437,8 +473,8 @@ def main():
     def do(what):
         if what == "update":
             tray.update_everything()
-        elif what in ("shut-down", "restart"):
-            tray.update_and(what)
+        elif what in ("restart", "restart-now"):
+            tray.update_and_restart(ask=what == "restart")
 
     def on_message():
         conn = server.nextPendingConnection()

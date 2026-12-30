@@ -8,6 +8,7 @@ import glob
 import gzip
 import os
 import re
+import shutil
 import struct
 import subprocess
 
@@ -225,6 +226,14 @@ def os_release():
         f.write("\n".join(out) + "\n")
 
 
+def power_menu():
+    """MC OS's power menu (Sleep, Shut down, Restart, Update and restart) instead of KDE's."""
+    for page in glob.glob("/usr/share/plasma/shells/org.kde.plasma.desktop/contents/logout/Logout.qml") + \
+            glob.glob("/usr/share/plasma/look-and-feel/*/contents/logout/Logout.qml"):
+        for name in ("Logout.qml", "StartUpdate.qml"):
+            shutil.copyfile(f"/usr/share/mcos/power-menu/{name}", os.path.join(os.path.dirname(page), name))
+
+
 def main():
     for f in logo_files():
         try:
@@ -242,6 +251,10 @@ def main():
                 pass
     green_css()
     os_release()
+    try:
+        power_menu()
+    except OSError as e:
+        print("power menu:", e)
     subprocess.run(["gtk-update-icon-cache", "-f", "-q", ICONS], stderr=subprocess.DEVNULL, check=False)
 
 

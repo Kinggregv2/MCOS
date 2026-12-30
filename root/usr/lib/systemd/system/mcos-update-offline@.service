@@ -1,5 +1,5 @@
-# MC-OS: "Shut down and update" (%i = poweroff) and "Restart and update" (%i = reboot).
-# Started by mcos-update-helper; closes the desktop, installs, then turns the computer off.
+# MC-OS: "Update and restart" (%i = reboot).
+# Started by mcos-update-helper; closes the desktop, installs, then restarts.
 [Unit]
 Description=MC-OS: install updates, then %i
 IgnoreOnIsolate=yes

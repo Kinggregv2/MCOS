@@ -1,15 +1,15 @@
 #!/usr/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# MC-OS: "Shut down and update". Run by mcos-update-offline@HOW.service (HOW: poweroff or
-# reboot). Closes the desktop, shows "Updating MC OS" full screen, keeps a copy of the system
-# to go back to, installs what was downloaded, then turns the computer off (or restarts it).
-# It doesn't restart first, like other systems do: the drive is encrypted, and a restart
-# would wait for the password.
+# MC-OS: "Update and restart". Run by mcos-update-offline@reboot.service. Closes the desktop,
+# shows "Updating MC OS" full screen, keeps a copy of the system to go back to, installs what
+# was downloaded (system, kernel, drivers, apps, the parts' firmware), then restarts.
+# It doesn't restart first, like other systems do: the drive is encrypted, and that restart
+# would wait for the password before anything is installed.
 set -uo pipefail
 export LANG=C.UTF-8 HOME=/root
 . /usr/libexec/mcos-base
 . /usr/libexec/mcos-update-snapshot
-how=${1:-poweroff}
+how=${1:-reboot}
 mkdir -p "$STATE"
 exec >>/var/log/mcos-update.log 2>&1
 
@@ -57,6 +57,11 @@ progress 92
 if command -v flatpak >/dev/null; then
     timeout 20m flatpak update -y --noninteractive --system
     timeout 5m flatpak uninstall -y --noninteractive --unused --system
+fi
+progress 95
+if command -v fwupdmgr >/dev/null; then  # (firmware that needs a restart is installed during it)
+    timeout 2m fwupdmgr refresh --force >/dev/null 2>&1
+    timeout 15m fwupdmgr update --assume-yes --no-reboot-check
 fi
 progress 98
 rm -rf /var/lib/mcos/update/files /var/lib/mcos/update/ready

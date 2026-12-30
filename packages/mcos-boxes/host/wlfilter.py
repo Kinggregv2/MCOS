@@ -189,9 +189,16 @@ class Filter:
         self.own_registry = None
         self.focused = False
         self.devices = set()
+        self.shown = 0  # how many windows are there
         # our own registry: the decoration manager is used by us, not by the box
         self.own_registry = self.make("wl_registry", None)
         self.to_server(display, "get_registry", self.own_registry.sid)
+
+    def count(self, sign, times=1):
+        """Tells the session program (which reads our output) that windows came or went."""
+        self.shown += times if sign == b"+" else -times
+        if times:
+            os.write(1, sign * times)
 
     # --- objects
     def make(self, iface, cid):
@@ -240,6 +247,7 @@ class Filter:
                 return self.to_server(obj, "unset_maximized")
             elif name == "destroy":
                 self.to_server(obj.data["deco"], "destroy")
+                self.count(b"-")
         elif obj.iface == "wl_data_source" and name == "offer" and (args[0] or "").startswith(TAG):
             return None
         # object numbers: ours instead of the box's
@@ -271,6 +279,7 @@ class Filter:
                 raise Refused("the desktop has no title bars")
             deco = self.make("zxdg_toplevel_decoration_v1", None)
             new.data = {"deco": deco, "titled": False}
+            self.count(b"+")
             self.to_server(self.decoration, "get_toplevel_decoration", deco.sid, new.sid)
             self.to_server(deco, "set_mode", 2)
             self.to_server(new, "set_title", f"[{self.name}]")
@@ -464,6 +473,8 @@ class Filter:
             print(f"{self.box}: window closed: {e}", file=sys.stderr)
         except (BrokenPipeError, ConnectionResetError):
             pass
+        finally:
+            self.count(b"-", self.shown)
 
 
 def desktop_socket():

@@ -6,6 +6,7 @@ import base64
 import configparser
 import json
 import os
+import select
 import shutil
 import signal
 import socket
@@ -58,13 +59,14 @@ STARTER = ThreadPoolExecutor(1)
 class Windows:
     """For each box: the window filter, and waypipe locked in with nothing but that filter."""
     def __init__(self, box):
-        self.box, self.open, self.used = box, 0, False
+        self.box, self.open, self.shown = box, 0, 0  # connections, windows
         self.dir = f"{RUN}/{box['id']}"
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir, 0o700)
         extra = ["--fullscreen"] if box.get("fullscreen") else []
         self.filter = subprocess.Popen([sys.executable, f"{LIB}/wlfilter.py", f"{self.dir}/screen", box["id"],
-                                        box["label"], *extra])
+                                        box["label"], *extra],
+                                       stdout=subprocess.PIPE if box["throwaway"] else subprocess.DEVNULL)
         self.wait(f"{self.dir}/screen")
         self.waypipe = STARTER.submit(
             subprocess.Popen,
@@ -303,25 +305,29 @@ class Session(QObject):
                     if w:
                         w.close()
                     w = self.windows[box["id"]] = Windows(box)
+                    if box["throwaway"]:
+                        threading.Thread(target=self.throw_away, args=(w,), daemon=True).start()
                 pipe = w.connect()
                 w.open += 1
         except (OSError, RuntimeError) as e:
             print("window:", e, file=sys.stderr)
             conn.close()
             return
-        since = time.monotonic()
         splice(conn, pipe)
         with self.lock:
             w.open -= 1
-            # the first short connections are only the browser being started
-            w.used |= time.monotonic() - since > 8
-        if box["throwaway"] and w.used:  # its last window was closed: everything in it goes
-            time.sleep(6)
-            if w.open == 0:
+
+    def throw_away(self, w):
+        """When a throwaway box's last window was closed, everything in it goes. Windows are counted, not
+        connections: helpers without a window stay connected."""
+        while seen := os.read(w.filter.stdout.fileno(), 4096):
+            w.shown += seen.count(b"+") - seen.count(b"-")
+            # a new window within a few seconds (a program that restarts itself) keeps the box
+            if w.shown <= 0 and not select.select([w.filter.stdout], [], [], 6)[0]:
                 try:
-                    ask({"do": "stop", "box": box["id"]})
-                except (OSError, RuntimeError):
-                    pass
+                    ask({"do": "stop", "box": w.box["id"]})
+                except (OSError, RuntimeError) as e:
+                    print("throwaway:", e, file=sys.stderr)
 
     def on_event(self, box, conn):
         with conn:

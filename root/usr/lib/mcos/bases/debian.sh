@@ -81,7 +81,8 @@ _keep_kernels() {
     done
     _apt autoremove --purge
 }
-base_drivers() { :; }  # dkms builds the NVIDIA modules while the kernel is installed
+# (dkms builds the NVIDIA modules while the kernel is installed)
+base_drivers() { _nvidia_move; }
 base_needs_restart() {
     [[ -e /run/reboot-required ]] && return 0
     local newest
@@ -159,40 +160,52 @@ base_fallback_restore() {
     return $rc
 }
 
-# base_nvidia current|legacy580: the NVIDIA driver from NVIDIA's own Debian packages
-# (Debian's own is too old for new cards and for the backports kernel).
+# base_nvidia current|legacy580: the NVIDIA driver CachyOS has, packed for Debian by MC OS
+# (packages/nvidia, a GitHub workflow builds and tests each new one). Updated like everything else.
+_nvidia_list=/etc/apt/sources.list.d/mcos-nvidia.list
 base_nvidia() {
     [[ $(uname -m) == x86_64 ]] || return 2
-    local site=https://developer.download.nvidia.com/compute/cuda/repos of kernel_pkg=nvidia-kernel-open-dkms
-    local key=/usr/share/keyrings/mcos-nvidia.gpg
-    of=debian$(base_version)
-    if [[ $1 == legacy580 ]]; then
-        # NVIDIA's 580 is the last one for these cards, and only packed for Debian 12
-        of=debian12 kernel_pkg=nvidia-kernel-dkms
-        printf '%s\n' 'Package: *nvidia* libnv* libcuda* libcudadebugger* nvidia* xserver-xorg-video-nvidia*' \
-            'Pin: version 580.*' 'Pin-Priority: 1001' >/etc/apt/preferences.d/mcos-nvidia
-    fi
-    curl -fsSL --retry 3 -o "$key.new" "$site/$of/x86_64/cuda-archive-keyring.gpg" &&
-        mv "$key.new" "$key" && chmod 644 "$key" || return 1
-    echo "deb [signed-by=$key] $site/$of/x86_64/ /" >/etc/apt/sources.list.d/mcos-nvidia.list
-    _apt update || return 1
-    if [[ $1 == legacy580 ]] && ! apt-cache policy nvidia-driver | grep -q 'Candidate: 580\.'; then
+    local pkg=mcos-nvidia newest headers
+    [[ $1 == legacy580 ]] && pkg=mcos-nvidia-580
+    # (https: from GitHub, like MC OS's other programs)
+    echo 'deb [arch=amd64 trusted=yes] https://github.com/Kinggregv2/MCOS/releases/download/nvidia /' >$_nvidia_list
+    _apt update
+    base_available $pkg || { _nvidia_undo; return 1; }
+    # the newest kernel too: Debian only has the files to build a driver for that one
+    headers=linux-headers-$(uname -r)
+    base_available "$headers" || headers=
+    _apt_retry --download-only install linux-image-amd64 linux-headers-amd64 $headers $pkg || return 1
+    # NVIDIA's own packages, from before MC OS used CachyOS's
+    _nvidia_theirs
+    _apt_retry install linux-image-amd64 linux-headers-amd64 $headers $pkg || { _nvidia_undo; return 1; }
+    # no driver for the kernel that starts next: no picture then, so back to the open driver
+    newest=$(dpkg-query -W -f '${db:Status-Status} ${Package}\n' 'linux-image-[0-9]*' | awk '$1 == "installed" { print $2 }' | sort -V | tail -n1)
+    if ! dkms status -m nvidia -k "${newest#linux-image-}" | grep -q installed; then
         _nvidia_undo; return 2
     fi
-    echo 'options nvidia-drm modeset=1 fbdev=1' >/etc/modprobe.d/mcos-nvidia.conf
-    _apt_retry install linux-headers-amd64 "linux-headers-$(uname -r)" nvidia-driver "$kernel_pkg" || { _nvidia_undo; return 1; }
-    # no driver for this kernel: a black screen at the next start, so back to the open driver
-    if ! dkms status -k "$(uname -r)" | grep -q '^nvidia.*installed'; then
-        _nvidia_undo; return 2
-    fi
-    update-initramfs -u -k all
+}
+_nvidia_theirs() {
+    rm -f /etc/apt/preferences.d/mcos-nvidia /etc/modprobe.d/mcos-nvidia.conf /usr/share/keyrings/mcos-nvidia.gpg
+    local version
+    version=$(dpkg-query -W -f '${source:Upstream-Version}' nvidia-driver 2>/dev/null)
+    [[ -n $version ]] || return 0
+    dpkg-query -W -f '${db:Status-Status} ${source:Upstream-Version} ${binary:Package}\n' |
+        awk -v v="$version" '$1 == "installed" && $2 == v && /nvidia|cuda|nvcuvid|nvoptix|xnvctrl/ { print $3 }' |
+        xargs -r dpkg --purge --force-depends
 }
 _nvidia_undo() {
-    _apt purge '^nvidia-.*' '^libnvidia-.*' '^xserver-xorg-video-nvidia.*'
+    _apt purge mcos-nvidia mcos-nvidia-580
+    rm -f $_nvidia_list
     _apt autoremove --purge
-    rm -f /etc/apt/sources.list.d/mcos-nvidia.list /etc/apt/preferences.d/mcos-nvidia /etc/modprobe.d/mcos-nvidia.conf
     _apt update
-    update-initramfs -u -k all
+}
+# Computers set up with NVIDIA's own packages move to CachyOS's with their next update.
+_nvidia_move() {
+    grep -qs developer.download.nvidia.com $_nvidia_list || return 0
+    local which=current
+    [[ -e /etc/apt/preferences.d/mcos-nvidia ]] && which=legacy580
+    curl -fsSL --retry 2 -o /dev/null https://github.com/Kinggregv2/MCOS/releases/download/nvidia/Release || return 0
+    base_nvidia $which
 }
 # the key dkms signed the driver with, for Secure Boot
 base_module_key() { echo /var/lib/dkms/mok.pub; }

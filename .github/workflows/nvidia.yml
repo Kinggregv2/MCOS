@@ -1,0 +1,106 @@
+name: NVIDIA drivers (from CachyOS)
+# Looks for new NVIDIA drivers at CachyOS every 6 hours, builds and tests them on Debian, and
+# publishes them for MC OS computers (release "nvidia"). Nobody has to do anything for it.
+# If something doesn't work, nothing is published and the computers keep the driver they have.
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  push:
+    branches: [main, "claude/**"]
+    paths: ["packages/nvidia/**", ".github/workflows/nvidia.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # the release
+  actions: write # keeping the schedule on
+
+concurrency:
+  group: nvidia-${{ github.ref }}
+
+jobs:
+  # GitHub switches schedules off after 60 days without a commit; switching it on starts those over.
+  keep-going:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/nvidia.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  driver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [nvidia, nvidia-580]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FAMILY: ${{ matrix.family }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Is there anything new?
+        id: new
+        run: |
+          code=0; packages/nvidia/fetch.py versions "$FAMILY" >now || code=$?
+          # 3: CachyOS is changing it right now; next time
+          if [ "$code" = 3 ]; then echo "build=no" >>"$GITHUB_OUTPUT"; exit 0; fi
+          [ "$code" = 0 ]
+          # the kernel series MC OS has: a driver for the next one has to be built before it comes
+          curl -fsSL --retry 3 https://deb.debian.org/debian/dists/trixie-backports/main/binary-amd64/Packages.xz | xz -d |
+            awk '$1 == "Package:" { p = $2 } $1 == "Version:" && p == "linux-headers-amd64" { split($2, v, "."); print v[1] "." v[2]; exit }' >kernel
+          grep -Eqx '[0-9]+\.[0-9]+' kernel
+          { echo "kernel $(cat kernel)"; echo "recipe $(cat packages/nvidia/{fetch.py,build-deb.sh,*.rules} | sha256sum | cut -c1-16)"; } >>now
+          cat now
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/nvidia/versions-$FAMILY" -o published || touch published
+          if [ "$GITHUB_EVENT_NAME" != push ] && cmp -s now published; then b=no; else b=yes; fi
+          [ "$GITHUB_REF" != refs/heads/main ] || ! cmp -s now published || b=no
+          echo "build=$b" >>"$GITHUB_OUTPUT"; echo "kernel=$(cat kernel)" >>"$GITHUB_OUTPUT"
+
+      - name: Build the package
+        if: steps.new.outputs.build == 'yes'
+        run: |
+          df -h / | tail -1
+          mkdir -p out
+          docker run --rm -e KERNEL=${{ steps.new.outputs.kernel }} -e FAMILY -v "$PWD":/src -v "$PWD/out":/out debian:trixie bash -euc '
+            apt-get -qq update; apt-get -y -qq install archlinux-keyring gpgv python3 ca-certificates zstd dpkg-dev perl >/dev/null
+            /src/packages/nvidia/fetch.py get "$FAMILY" /tmp/got
+            /src/packages/nvidia/build-deb.sh "$FAMILY" /tmp/got /out'
+          ls -l out
+
+      - name: Install and test it on Debian
+        if: steps.new.outputs.build == 'yes'
+        run: |
+          docker run --rm -v "$PWD":/src:ro debian:trixie bash -euc '
+            apt-get -qq update; apt-get -y -qq install ca-certificates >/dev/null
+            cp /src/editions/debian/root/etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/
+            cp /src/editions/debian/root/etc/apt/preferences.d/mcos /etc/apt/preferences.d/
+            /src/packages/nvidia/test-deb.sh /src/out/*.deb'
+          sudo cp now out/versions
+
+      - uses: actions/upload-artifact@v4
+        if: steps.new.outputs.build == 'yes'
+        with:
+          name: ${{ matrix.family }}
+          path: out/
+          compression-level: 0
+          retention-days: 3
+
+  publish:
+    needs: driver
+    # one family that doesn't work doesn't hold up the other
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Publish what's new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -n "$(ls built/*/*.deb 2>/dev/null)" ] || { echo "Nothing new."; exit 0; }
+          sudo apt-get install -y -qq dpkg-dev apt-utils >/dev/null
+          packages/nvidia/publish.sh built

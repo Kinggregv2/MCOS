@@ -19,7 +19,15 @@ jobs:
   parts:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write
     steps:
+      - name: Keep the weekly build on  # (GitHub turns it off after 60 days without a commit)
+        if: github.event_name == 'schedule'
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/build-debian.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/checkout@v4
       - id: month
         run: echo "month=$(date -u +%Y-%m)" >>"$GITHUB_OUTPUT"

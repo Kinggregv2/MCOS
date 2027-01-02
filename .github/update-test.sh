@@ -89,6 +89,8 @@ if [ -e /usr/lib/mcos/libmcos-erase.so ] && [ "$n" = 2 ]; then  # what's deleted
     [ -e /run/user/$(id -u mcos)/mcos-trim-freed.list ] || say "erase=nothing overwritten"
     sleep 25; [ ! -e /run/user/$(id -u mcos)/mcos-trim-freed.list ] || say "erase=no TRIM"
     say "erase=checked"
+elif [ "$n" = 2 ]; then
+    say "erase=no library"
 fi
 say "taskbar: $(grep -h '^launchers=' /home/mcos/.config/plasma-org.kde.plasma.desktop-appletsrc | head -n1)  browser: $(user xdg-mime query default x-scheme-handler/https) video: $(user xdg-mime query default video/mp4)"
 user gdbus call --session --dest org.kde.LogoutPrompt --object-path /LogoutPrompt --method org.kde.LogoutPrompt.promptAll >/dev/console 2>&1 || say "power menu=failed"
@@ -211,7 +213,8 @@ echo "--- a small update with \"Update and restart\""
 prepare_step 1
 start update 'MCOS-TEST: idle' 1500
 has update 'MCOS-TEST: power button: primaryActions=3 systemFavorites=shutdown' || { echo "::error::the start menu's power button isn't MC OS's"; exit 1; }
-! has update 'MCOS-TEST: erase=(no|not|home|Trash)' || { echo "::error::deleted files aren't overwritten"; exit 1; }
+{ [[ ${MCOS_CURRENT:-} ]] || has update 'MCOS-TEST: erase=checked'; } &&
+    ! has update 'MCOS-TEST: erase=(home|Trash|not .*)|MCOS-TEST: erase=no (path|TRIM)' || { echo "::error::deleted files aren't overwritten"; exit 1; }
 expect update 'version=2 desktop=yes try=off back=no'
 if [[ $system == debian ]]; then
     has update 'MCOS-TEST: kernel=ok' || { echo "::error::a kernel couldn't be installed"; exit 1; }

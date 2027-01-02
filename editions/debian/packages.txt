@@ -112,6 +112,9 @@ xdg-user-dirs
 flatpak
 kdialog
 qt6-wayland
+qt6-qpa-plugins
+xauth
+xdg-utils
 fonts-noto-core
 fonts-noto-cjk
 fonts-noto-color-emoji

@@ -14,8 +14,8 @@ cd dolphin-*/
 patch -p1 <"$src/packages/dolphin/mcos-secure-delete.patch"
 mkdir -p debian/patches
 EDITOR=true dpkg-source --commit . mcos-secure-delete.patch
-# (sorts after Debian's version, before its next one)
-dch --local +mcos --distribution trixie "Delete erases files for good (MC-OS)"
+# (the number goes up when our patch changes; sorts after Debian's version, before its next one)
+dch --local +mcos2. --distribution trixie "Delete erases files for good (MC-OS)"
 DEB_BUILD_OPTIONS="nocheck noddebs parallel=$(nproc)" dpkg-buildpackage -b -uc -us >"$work/build.log" 2>&1 ||
     { tail -n 60 "$work/build.log"; exit 1; }
 mkdir -p "$src/mcos-repo"

@@ -43,8 +43,8 @@ P
 check "and has internet" python3 /tmp/in.py 'for i in $(seq 60); do getent hosts deb.debian.org && exit 0; sleep 2; done; exit 1'
 check "the main system can still get its updates" timeout 600 apt-get -oAPT::Update::Error-Mode=any -oAcquire::Retries=5 update
 check "and MC-OS Boxes' own" python3 -c '
-import json, sys; sys.path.insert(0, "/usr/lib/mcos-boxes"); import selfupdate, service
-found = selfupdate.newest(json.loads(selfupdate.get(selfupdate.RELEASES, service.dial).read())); print({k: v[0] for k, v in found.items()}); assert found'
+import sys; sys.path.insert(0, "/usr/lib/mcos-boxes"); import selfupdate, service
+found = selfupdate.newest(selfupdate.releases(service.dial)); print({k: v[0] for k, v in found.items()}); assert found'
 # a USB stick
 mcos-boxes usb; stick=$(mcos-boxes usb | awk '/STICK1/ {print $1}')
 check "the main system sees a USB stick" sh -c 'ls -l /dev/disk/by-id/usb-* && [ -n "$1" ]' - "$stick"

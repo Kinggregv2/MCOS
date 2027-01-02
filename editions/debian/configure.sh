@@ -71,8 +71,11 @@ find /usr/share/icons /usr/share/pixmaps /usr/share/images /usr/share/plymouth /
 . /usr/lib/mcos/new-system.sh
 
 # --- services
-systemctl enable NetworkManager.service bluetooth.service cups.socket fstrim.timer mcos-nvidia-setup.service \
-    mcos-update-recover.service mcos-update-good.service mcos-timezone.service
+for unit in NetworkManager.service bluetooth.service cups.socket fstrim.timer mcos-nvidia-setup.service \
+    mcos-update-recover.service mcos-update-good.service mcos-timezone.service; do
+    # (other editions leave some out)
+    [[ $MCOS_EDITION != debian && ! -e /usr/lib/systemd/system/$unit ]] || systemctl enable $unit
+done
 # NetworkManager looks after the network; tor only runs for sandboxed apps that ask for it
 systemctl disable systemd-networkd.service systemd-networkd-wait-online.service networking.service 2>/dev/null || true
 # (rewrites GRUB's file at every start; the count of starts after an update lives there)
@@ -88,6 +91,8 @@ rm -f /etc/systemd/system/display-manager.service
 systemctl mask sddm.service
 systemctl enable mcos-installer.service
 systemctl set-default graphical.target
+
+[[ $MCOS_EDITION == debian ]] || . "/tmp/configure-$MCOS_EDITION.sh"
 
 passwd -d root; passwd -l root
 echo mcos >/etc/hostname

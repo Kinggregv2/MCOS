@@ -63,7 +63,7 @@ qemu-img create -f qcow2 "$work/disk.qcow2" 64G >/dev/null
 qemu_base=("${machine[@]}"
     -drive if=pflash,format=raw,file="$work/vars.fd"
     -drive file="$work/disk.qcow2",if=virtio,format=qcow2
-    -nic user,model=virtio-net-pci)
+    "${nic[@]}")
 
 shot() {  # shot <qmp socket> <name>
     printf '{"execute":"qmp_capabilities"}\n{"execute":"screendump","arguments":{"filename":"%s/s.ppm"}}\n' "$work" |

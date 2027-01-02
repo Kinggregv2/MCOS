@@ -1,0 +1,71 @@
+name: Build Secure MC OS ISO
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["editions/**", "root/usr/bin/mcos-install", "root/usr/bin/mcos-update", "root/usr/libexec/mcos-install-backend", "root/usr/lib/mcos/**", ".github/install-test.sh", ".github/secure-test.sh", ".github/qemu-machine.sh", ".github/workflows/build-secure.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # publishing the ISO
+
+concurrency:
+  group: build-secure-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MCOS_TEST_IOMMU: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      # the newest releases: MC-OS Boxes (made and tested by boxes.yml), MC-OS's Dolphin (build-debian.yml)
+      - name: Download MC-OS's packages
+        run: |
+          newest() { gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name | startswith(\"$1\"))][0].tag_name"; }
+          boxes=$(newest boxes-) core=$(newest core-debian-); echo "$boxes $core"
+          gh release download "$boxes" -p '*.deb' -D mcos-repo
+          gh release download "$core" -p '*dolphin*.deb' -D mcos-repo
+          ls -l mcos-repo
+      # the program itself as it is here; its big picture of a box's drive comes from the release
+      - name: Pack this version of MC-OS Boxes
+        run: |
+          sudo docker run --rm -v "$PWD:/src" debian:trixie bash -c "apt-get update -qq; apt-get install -y -qq python3 \
+            libwayland-dev wayland-protocols >/dev/null; rm /src/mcos-repo/mcos-boxes_*.deb; /src/packages/mcos-boxes/build-debs.sh /src/mcos-repo"
+          ls mcos-repo/mcos-boxes{,-image,-sound}_*.deb
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Build the ISO in a Debian container
+        run: |
+          mkdir -p out work
+          sudo docker run --rm --privileged -e WORK=/work -e MCOS_EDITION=secure -v "$PWD/work:/work" -v "$PWD":/src -w /src \
+            debian:trixie editions/debian/build-iso.sh
+          sudo chown -R "$USER" out mcos-repo
+          ls -lh out
+      - uses: actions/upload-artifact@v4
+        with: {name: mc-os-secure-iso, path: out/*.iso, compression-level: 0, retention-days: 30}
+
+      - name: Install test (MC OS Setup into QEMU, then start the installed system)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 ovmf qemu-utils imagemagick socat xorriso cryptsetup-bin >/dev/null
+          KEEP_DISK=disk .github/install-test.sh out/*.iso install-test
+      - name: Secure test (no internet on the main system, programs in boxes)
+        run: .github/secure-test.sh disk install-test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: install-test-secure, path: install-test/, if-no-files-found: ignore, retention-days: 30}
+
+      # for everyone, without signing in; MCOS Media Writer downloads it from there
+      - name: Publish the ISO
+        if: github.ref == 'refs/heads/main'
+        run: |
+          rm -rf disk
+          .github/publish-iso.sh secure x86_64 out/*.iso "Secure MC OS"

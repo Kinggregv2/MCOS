@@ -13,7 +13,10 @@ from urllib.parse import urljoin, urlsplit
 
 RELEASES = "https://api.github.com/repos/Kinggregv2/MCOS/releases?per_page=40"
 PAGES = "https://github.com/Kinggregv2/MCOS/releases"
-FILE = re.compile(r"(mcos-boxes[a-z-]*)_([0-9][0-9A-Za-z.+~]*)_amd64\.deb")
+FILE = re.compile(r"([a-z0-9-]+)_([0-9][0-9A-Za-z.+~-]*)_amd64\.deb")
+# start of the release's name, the packages in it, those it has to have
+BOXES = ("boxes-", ("mcos-boxes", "mcos-boxes-image", "mcos-boxes-sound"), {"mcos-boxes", "mcos-boxes-image"})
+MAIN = ("core-debian-", ("mcos-core", "dolphin", "libdolphinvcs6"), {"mcos-core"})  # for a main system without internet
 
 
 class Refused(OSError):
@@ -60,25 +63,26 @@ def through(sock, host):
 
 
 def version(package):
-    return subprocess.run(["dpkg-query", "-W", "-f", "${Version}", package], stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, text=True).stdout
+    """Without the "4:" that some of Debian's have in front: file names don't have it."""
+    return re.sub(r"^\d+:", "", subprocess.run(["dpkg-query", "-W", "-f", "${Version}", package], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, text=True).stdout)
 
 
 def newer(a, b):
     return not b or subprocess.run(["dpkg", "--compare-versions", a, "gt", b]).returncode == 0
 
 
-def newest(releases):
+def newest(releases, which=BOXES):
     """{package: (version, asset)} of the newest finished release."""
     for r in sorted(releases, key=lambda r: r.get("published_at") or "", reverse=True):
-        if r["tag_name"].startswith("boxes-") and not r.get("draft") and not r.get("prerelease"):
-            found = {m[1]: (m[2], a) for a in r["assets"] if (m := FILE.fullmatch(a["name"]))}
-            if {"mcos-boxes", "mcos-boxes-image"} <= found.keys():
+        if r["tag_name"].startswith(which[0]) and not r.get("draft") and not r.get("prerelease"):
+            found = {m[1]: (m[2], a) for a in r["assets"] if (m := FILE.fullmatch(a["name"])) and m[1] in which[1]}
+            if which[2] <= found.keys():
                 return found
     return {}
 
 
-def releases(dial):
+def releases(dial, which=BOXES):
     """Newest first, in the shape of GitHub's API."""
     try:
         return json.loads(get(RELEASES, dial).read(20 << 20))
@@ -88,7 +92,7 @@ def releases(dial):
     # many others behind the same VPN or Tor address asked as well: the web pages have no such limit
     def page(url):
         return get(url, dial).read(20 << 20).decode()
-    tags = list(dict.fromkeys(re.findall(r'/releases/tag/(boxes-[0-9][^"/?#]*)"', page(PAGES + "?q=boxes&expanded=true"))))
+    tags = list(dict.fromkeys(re.findall(rf'/releases/tag/({which[0]}[0-9][^"/?#]*)"', page(f"{PAGES}?q={which[0]}&expanded=true"))))
     found = []
     for i, tag in enumerate(tags[:3]):
         assets = []
@@ -100,10 +104,10 @@ def releases(dial):
     return found
 
 
-def check(dial, folder):
+def check(dial, folder, which=BOXES):
     """Downloads what's newer than what's installed. Returns the files."""
-    found = newest(releases(dial))
-    todo = [(p, v, a) for p, (v, a) in found.items() if newer(v, version(p))]
+    found = newest(releases(dial, which), which)
+    todo = [(p, v, a) for p, (v, a) in found.items() if newer(v, version(p)) and (version(p) or which is BOXES)]
     shutil.rmtree(folder, ignore_errors=True)
     if not todo:
         return []
@@ -125,8 +129,8 @@ def check(dial, folder):
     return files
 
 
-def install(files):
+def install(files, unit="mcos-boxes-update"):
     """In a unit of its own, because the service is restarted by it."""
-    subprocess.run(["systemd-run", "--collect", "--quiet", "--unit=mcos-boxes-update", "--setenv=DEBIAN_FRONTEND=noninteractive",
+    subprocess.run(["systemd-run", "--collect", "--quiet", f"--unit={unit}", "--setenv=DEBIAN_FRONTEND=noninteractive",
                     "apt-get", "-y", "-q", "-oDPkg::Lock::Timeout=1800", "-oDpkg::Options::=--force-confold", "install", *files],
                    check=True)

@@ -37,6 +37,8 @@ STATE_DIR = "/run/mcos-install"
 STATE = STATE_DIR + "/state.json"
 LOGO = "/usr/share/mcos/wide-logo.png"
 RESTART_FOR_KEYBOARD = 42
+SECURE = os.path.isdir("/usr/lib/mcos-boxes")  # Secure MC OS: programs run in virtual machines
+NAME = "Secure MC OS" if SECURE else "MC OS"
 # US keys; accents and € with the right Alt key. (The plain "intl" one waits after ' and " for a
 # letter, which gets in the way of typing passwords.)
 INTERNATIONAL = "us:altgr-intl"
@@ -225,12 +227,18 @@ class Welcome(Page):
                                              Qt.TransformationMode.SmoothTransformation))
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.body.addWidget(logo)
-        t = title("Welcome to MC OS")
+        t = title("Welcome to " + NAME)
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.body.addWidget(t)
-        sub = text("Let's put MC OS on this computer. It takes about 10 minutes.")
+        sub = text(f"Let's put {NAME} on this computer. It takes about 10 minutes.")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.body.addWidget(sub)
+        if SECURE and not os.path.exists("/dev/kvm"):
+            warn = text("<b>This computer's virtual machine support is turned off</b>, and no program can run without "
+                        "it. Turn off, then turn on \"Virtualization\" (VT-x or AMD-V, sometimes SVM) in the BIOS "
+                        "settings, and VT-d or IOMMU too if they're there.", 1.05)
+            warn.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.body.addWidget(warn)
         self.body.addSpacing(20)
         self.region = text("", 1.05)
         self.region.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -512,7 +520,7 @@ class Installing(Page):
     def __init__(self, setup):
         super().__init__()
         self.body.addStretch(1)
-        self.body.addWidget(title("Installing MC OS"))
+        self.body.addWidget(title("Installing " + NAME))
         self.step = text("Starting…")
         self.body.addWidget(self.step)
         self.bar = QProgressBar()
@@ -528,10 +536,11 @@ class Done(Page):
     def __init__(self, setup):
         super().__init__()
         self.body.addStretch(1)
-        self.body.addWidget(title("MC OS is installed!"))
+        self.body.addWidget(title(NAME + " is installed!"))
         self.body.addWidget(text("Take the USB stick out, then press Restart. When the "
-                                 "computer starts, type your password and you're in. More apps are in "
-                                 "the MCOS Store."))
+                                 "computer starts, type your password and you're in. " +
+                                 ("MC-OS Boxes opens by itself: that's where you install programs."
+                                  if SECURE else "More apps are in the MCOS Store.")))
         self.body.addStretch(2)
         self.buttons.addStretch(1)
         b = big_button("Restart", primary=True)

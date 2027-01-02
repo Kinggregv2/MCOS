@@ -5,6 +5,9 @@ Wants=network-pre.target
 After=local-fs.target systemd-modules-load.service systemd-udev-settle.service
 Wants=systemd-udev-settle.service
 
+# not while MC OS Setup runs from the USB stick
+ConditionKernelCommandLine=!boot=live
+
 [Service]
 Type=notify
 NotifyAccess=all

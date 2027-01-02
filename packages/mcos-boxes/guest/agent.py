@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 import bridges
 
@@ -373,6 +374,9 @@ def handle(req, send, f):
     if do == "time":
         synced = run("timedatectl", "show", "-P", "NTPSynchronized").stdout.strip() == "yes"
         return time.time() if synced else None
+    if do == "timezone":  # where the computer probably is
+        with urllib.request.urlopen("https://geoip.fedoraproject.org/city", timeout=10) as r:
+            return json.loads(r.read(100000)).get("time_zone")
     if do == "off":
         threading.Timer(0.3, lambda: run("systemctl", "poweroff")).start()
         return None

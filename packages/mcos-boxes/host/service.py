@@ -46,6 +46,8 @@ OLDEST_BOX = 3          # what the user installed from .deb files is lost when a
 BRIDGE = "br-mcos"
 TOR_LIMIT = 25
 UPDATE_EVERY = 20 * 3600
+UPDATES = f"{RUN}/updates"  # how many the main system has waiting; root/usr/bin/mcos-update reads it
+GUESS_ZONE = "/var/lib/mcos/guess-timezone"
 
 lock = threading.RLock()
 telling = threading.Lock()
@@ -946,6 +948,48 @@ def box_apt(conn, peer):
         conn.close()
 
 
+def main_updates():
+    """Without internet of its own, the main system gets its updates from here: MC-OS's own programs right away,
+    Debian's are counted for MC-OS Update, which installs them."""
+    files = selfupdate.check(dial, f"{DATA}/update-main", selfupdate.MAIN)
+    if files:
+        selfupdate.install(files, "mcos-main-update")
+    apt = ["apt-get", "-q", "-oDPkg::Lock::Timeout=300"]
+    run(*apt, "-oAPT::Update::Error-Mode=any", "update")
+    waiting = run("apt-get", "-s", "-q", "dist-upgrade").stdout
+    with open(UPDATES + ".new", "w") as f:
+        f.write(f"{len(re.findall(r'^Inst ', waiting, re.M))}\n")
+    os.replace(UPDATES + ".new", UPDATES)
+
+
+def keep_main_updated():
+    time.sleep(60)
+    while lockdown.enabled():
+        try:
+            main_updates()
+            time.sleep(6 * 3600)
+        except Exception as e:  # noqa: BLE001 - no internet yet, or another installer is busy
+            print("main system's updates:", e, file=sys.stderr)
+            time.sleep(300)
+
+
+def keep_time_zone():
+    """MC OS Setup leaves a note when it couldn't ask the internet where the computer is."""
+    while lockdown.enabled() and os.path.exists(GUESS_ZONE):
+        try:
+            if not zone().startswith(("UTC", "Etc/")):  # someone picked one already
+                return os.unlink(GUESS_ZONE)
+            found = call(load(INTERNET), {"do": "timezone"}, timeout=30) if running(INTERNET) else None
+            if isinstance(found, str) and re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2}", found) and \
+                    os.path.isfile("/usr/share/zoneinfo/" + found):
+                run("timedatectl", "set-timezone", found)
+                return os.unlink(GUESS_ZONE)
+        except Exception as e:  # noqa: BLE001
+            print("time zone:", e, file=sys.stderr)
+        time.sleep(30)
+    return None
+
+
 def keep_clock():
     """The main system can't ask the internet for the time, so the internet box does. It isn't
     trusted: it can only correct the clock by up to an hour."""
@@ -991,7 +1035,7 @@ def main():
     boxes = socket.socket(socket.AF_VSOCK)
     boxes.bind((ANY_CID, BOX_APT_PORT))
     listen(boxes, box_apt)
-    for job in (keep_clock, usb_watch, keep_updated):
+    for job in (keep_clock, keep_time_zone, usb_watch, keep_updated, keep_main_updated):
         threading.Thread(target=job, daemon=True).start()
 
     if os.path.exists(SOCKET):

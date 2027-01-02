@@ -7,12 +7,14 @@
 #   root/                          MC-OS's own files, the same on every edition (as mcos-core.deb)
 #   editions/debian/root/          files only the Debian edition has
 #   editions/debian/configure.sh   settings, run inside the new system
+# MCOS_EDITION=secure builds Secure MC OS instead (editions/secure/README.md): out/mc-os-secure-ARCH.iso.
 # MCOS_STAGE=system stops after making the system in $WORK/system; MCOS_STAGE=iso only packs it.
 set -euo pipefail
 here=editions/debian
 WORK=${WORK:-/tmp/mcos-debian}
 arch=$(dpkg --print-architecture)
 stage=${MCOS_STAGE:-all}
+edition=${MCOS_EDITION:-debian} own=editions/${MCOS_EDITION:-debian}
 sys=$WORK/system
 mkdir -p "$WORK" out
 
@@ -22,8 +24,11 @@ if [[ $stage != iso ]]; then
         "grub-efi-$arch-bin" "grub-efi-$arch-signed" shim-signed >/dev/null
     $here/build-debs.sh
     rm -rf "$sys"
+    without=/dev/null; [[ ! -e $own/without.txt ]] || without=$own/without.txt
     packages=$(sed -E 's/#.*//' $here/packages.txt | awk -v a="$arch" '
-        NF && (!$2 || $2 == "[" a "]") { gsub("@ARCH@", a, $1); print $1 }' | paste -sd,)
+        FILENAME != "-" { skip[$1]; next }
+        $1 in skip { next }
+        NF && (!$2 || $2 == "[" a "]") { gsub("@ARCH@", a, $1); print $1 }' "$without" - | paste -sd,)
     # Debian's packages; the pins and sources are there from the start, so backports' kernel is used
     mmdebstrap --variant=important --architectures="$arch" --include="$packages" \
         --aptopt='APT::Install-Recommends "false"' \
@@ -42,12 +47,13 @@ if [[ $stage != iso ]]; then
     mkdir -p "$sys/tmp/debs"
     cp mcos-repo/*.deb "$sys/tmp/debs/"
     cp $here/configure.sh "$sys/tmp/"
+    [[ $edition == debian ]] || cp "$own/configure.sh" "$sys/tmp/configure-$edition.sh"
     for d in dev proc sys; do mount --rbind "/$d" "$sys/$d"; mount --make-rslave "$sys/$d"; done
     cp -L /etc/resolv.conf "$WORK/resolv.conf"; rm -f "$sys/etc/resolv.conf"; cp "$WORK/resolv.conf" "$sys/etc/resolv.conf"
     trap 'umount -R -l "$sys/dev" "$sys/proc" "$sys/sys" 2>/dev/null || true' EXIT
     [[ -z ${MCOS_APT_CONF:-} ]] || cp "${MCOS_CA:-/dev/null}" "$sys${MCOS_CA:-/tmp/none}"
     [[ -z ${MCOS_APT_CONF:-} ]] || echo "$MCOS_APT_CONF" >"$sys/etc/apt/apt.conf.d/99build"
-    chroot "$sys" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 HOME=/root bash /tmp/configure.sh
+    chroot "$sys" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 HOME=/root MCOS_EDITION="$edition" bash /tmp/configure.sh
     umount -R -l "$sys/dev" "$sys/proc" "$sys/sys"
     trap - EXIT
     [[ -z ${MCOS_CA:-} ]] || rm -f "$sys$MCOS_CA"
@@ -93,7 +99,7 @@ mmd -i "$img" ::/EFI ::/EFI/boot ::/EFI/debian
 mcopy -i "$img" "$iso"/EFI/boot/*.efi ::/EFI/boot/
 printf 'search --file --set=root /live/filesystem.squashfs\nset prefix=($root)/boot/grub\nconfigfile $prefix/grub.cfg\n' >"$WORK/efi-grub.cfg"
 mcopy -i "$img" "$WORK/efi-grub.cfg" ::/EFI/debian/grub.cfg
-out=out/mc-os-debian-$arch.iso
+out=out/mc-os-$edition-$arch.iso
 rm -f "$out"
 xorriso -as mkisofs -quiet -iso-level 3 -r -J -joliet-long -V MCOS -o "$out" \
     -e boot/grub/efi.img -no-emul-boot -append_partition 2 0xef "$img" -appended_part_as_gpt \

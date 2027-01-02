@@ -16,6 +16,9 @@ concurrency:
 
 jobs:
   boxes:
+    strategy:
+      fail-fast: false
+      matrix: {part: [boxes, no-internet]}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -66,6 +69,7 @@ jobs:
           done
           ls -lh out test
       - name: Try it with real boxes
+        if: matrix.part == 'boxes'
         run: |
           mkdir -p results; chmod 777 results
           docker run -d --name boxes --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup --tmpfs /run --tmpfs /tmp:exec \
@@ -78,16 +82,26 @@ jobs:
           docker exec boxes bash -c 'cd /out; for p in *.png; do convert "$p" -quality 55 "/tmp/$p.jpg"; echo "PICTURE $p $(base64 -w0 "/tmp/$p.jpg")"; done'
           [ "$(cat results/result)" = 0 ]
       - name: The main system really has no internet
-        if: always()
+        if: matrix.part == 'no-internet'
         run: |
-          docker rm -f boxes || true
+          mkdir -p results; chmod 777 results
           docker run --rm --privileged -v "$PWD/test:/debs:ro" -v "$PWD/results:/out" -v /mnt/work:/tmp \
             -v "$PWD/packages/mcos-boxes/tests:/tests:ro" boxes-test /tests/nointernet.sh /debs /out
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: boxes-test, path: results, if-no-files-found: ignore}
+        with: {name: "boxes-test-${{ matrix.part }}", path: results, if-no-files-found: ignore}
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && matrix.part == 'boxes'
+        with: {name: packages, path: out/*.deb, compression-level: 0, retention-days: 3}
+  release:
+    needs: boxes
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: packages, path: out}
       - name: Release
-        if: github.ref == 'refs/heads/main'
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           v=boxes-$(cat packages/mcos-boxes/VERSION)

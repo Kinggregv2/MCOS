@@ -53,7 +53,8 @@ def devices():
 def in_use(device):
     """Whether the main system uses this drive: it has to be ejected first."""
     numbers = set()
-    for block in glob.glob(f"{device['path']}/**/block/*", recursive=True):
+    blocks = [f"{at}/block/{b}" for at, folders, _ in os.walk(device["path"]) if "block" in folders for b in os.listdir(f"{at}/block")]
+    for block in blocks:
         for part in [block] + glob.glob(f"{block}/*/partition"):
             part = part.removesuffix("/partition")
             if os.path.isdir(f"{part}/holders") and os.listdir(f"{part}/holders"):

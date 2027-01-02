@@ -8,7 +8,7 @@ check "the box goes on" $B launch bank org.xfce.mousepad
 
 sound=/home/tester/.config/mcos-boxes-sound
 inside work 'ls -l /dev/video0; runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 pactl list short sources; dkms status; runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user --no-pager status mcos-devices | tail -5' | sed 's/^/      /'
-av() { inside "$1" "echo $(base64 -w0 /tests/av.py) | base64 -d >/tmp/av.py; timeout 70 runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 python3 /tmp/av.py $2; pkill -f headles[s]" >/tmp/av; echo "      $1, $2: $(cat /tmp/av)"; }
+av() { inside "$1" "echo $(base64 -w0 /tests/av.py) | base64 -d >/tmp/av.py; timeout 70 runuser -u user -- env XDG_RUNTIME_DIR=/run/user/1000 python3 /tmp/av.py $2; pkill -f headles[s]" >/tmp/av.all; grep -E '"(peak|error)"' /tmp/av.all >/tmp/av; echo "      $1, $2: $(cat /tmp/av.all)"; }
 good='import json; r = json.load(open("/tmp/av")); assert 0.1 < r["peak"] < 0.5 and r["px"][2] > 160 and r["px"][0] < 90'
 none='import json; r = json.load(open("/tmp/av")); assert r["peak"] == 0 and max(r["px"][:3]) < 20'
 av work mcbrowser; check "without a wire a box hears nothing and sees black" python3 -c "$none"

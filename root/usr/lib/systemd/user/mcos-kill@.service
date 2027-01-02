@@ -1,0 +1,9 @@
+# Alt+F4 (/usr/share/kwin/scripts/mcos-kill)
+[Unit]
+Description=MC-OS: kill the program in front (%i)
+CollectMode=inactive-or-failed
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/mcos-kill-program %i

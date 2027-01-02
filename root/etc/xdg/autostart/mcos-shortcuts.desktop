@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=MC-OS shortcuts
+Exec=/usr/libexec/mcos-shortcuts
+Icon=mcos
+NoDisplay=true
+X-KDE-autostart-phase=2

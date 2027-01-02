@@ -1,0 +1,18 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS, once per person, at login: Alt+F4 belongs to the "Kill the program in front" shortcut
+# (/usr/share/kwin/scripts/mcos-kill) instead of KDE's "Close Window". Changing it later in
+# System Settings > Shortcuts stays changed.
+done=${XDG_STATE_HOME:-$HOME/.local/state}/mcos/alt-f4-kills
+[[ ! -e $done ]] || exit 0
+ask() { gdbus call --session --dest org.kde.kglobalaccel --object-path "$1" --method "$2" "${@:3}"; }
+kill_program="['kwin', 'MC-OS Kill Program', 'KWin', 'Kill the program in front']"
+close_window="['kwin', 'Window Close', 'KWin', 'Close Window']"
+for _ in $(seq 60); do  # (KWin has to have loaded the script)
+    ask /component/kwin org.kde.kglobalaccel.Component.shortcutNames 2>/dev/null | grep -q "MC-OS Kill Program" && break
+    sleep 1
+done
+ask /kglobalaccel org.kde.KGlobalAccel.setForeignShortcut "$close_window" "@ai []" >/dev/null &&
+    ask /kglobalaccel org.kde.KGlobalAccel.setForeignShortcut "$kill_program" "[150994995]" >/dev/null || exit 1
+# (150994995: Alt+F4 as Qt's number)
+mkdir -p "$(dirname "$done")" && touch "$done"

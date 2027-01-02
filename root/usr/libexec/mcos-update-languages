@@ -1,0 +1,113 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS Update: programming languages people installed for themselves (rustup, nvm, uv, SDKMAN...).
+# The ones from the system's own packages come with its updates. Each stays on the version line it's
+# on (Node 22 gets the newest 22), so security fixes come in and projects keep building.
+#
+#   mcos-update-languages count      how many have an update, as far as they can say so quickly
+#   mcos-update-languages update     updates all of them; prints "## " lines naming each step
+#
+# One that fails never stops the others or the rest of the update.
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+
+
+def find(name, *places):
+    """The tool, when it's the person's own (the system's are updated as packages)."""
+    for p in [os.path.join(HOME, d, name) for d in places] + [shutil.which(name) or ""]:
+        if p.startswith(HOME + "/") and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def run(args, minutes=20, **env):
+    try:
+        return subprocess.run(args, stdin=subprocess.DEVNULL, timeout=minutes * 60,
+                              env={**os.environ, **env}).returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(e, flush=True)
+        return False
+
+
+def out(args, seconds=60):
+    try:
+        return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=seconds).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def nvm(folder):
+    """The newest Node.js of every line that's installed, with the global programs brought along.
+    The older one stays, for projects that ask for exactly it, but is no longer the default."""
+    have = [os.path.basename(p) for p in glob.glob(folder + "/versions/node/v*")]
+    ok = True
+    for line in sorted({v.split(".")[0] for v in have}):
+        last = max((v for v in have if v.split(".")[0] == line),
+                   key=lambda v: [int(n) for n in re.findall(r"\d+", v)])
+        ok &= run(["bash", "-c", '. "$0/nvm.sh" --no-use; before=$(nvm version default); '
+                   'new=$(nvm version-remote "$1") && [[ $new == v* ]] || exit 1; '
+                   '[[ $new == "$2" ]] || nvm install "$new" --reinstall-packages-from="$2" || exit 1; '
+                   '[[ $before != "$1".* ]] || nvm alias default "${1#v}"',
+                   folder, line, last])
+    return ok
+
+
+def sdkman(folder):
+    return run(["bash", "-c", 'set +u; . "$0/bin/sdkman-init.sh" && sdk selfupdate; sdk update; yes | sdk upgrade',
+                folder], sdkman_auto_answer="true", sdkman_selfupdate_feature="true")
+
+
+def languages():
+    """(name, function that updates it, function that counts its updates or None)"""
+    found = []
+    tool = find("rustup", ".cargo/bin")
+    if tool:
+        found.append(("Rust", lambda t=tool: run([t, "update"]),
+                      lambda t=tool: out([t, "check"]).lower().count("update available")))
+    folder = os.environ.get("NVM_DIR") or HOME + "/.nvm"
+    if os.path.isfile(folder + "/nvm.sh"):
+        found.append(("Node.js", lambda f=folder: nvm(f), None))
+    tool = find("uv", ".local/bin", ".cargo/bin")
+    if tool:
+        found.append(("Python (uv)", lambda t=tool: all([run([t, "self", "update"]), run([t, "python", "upgrade"]),
+                                                         run([t, "tool", "upgrade", "--all"])]), None))
+    tool = find("pipx", ".local/bin")
+    if tool:
+        found.append(("Python programs (pipx)", lambda t=tool: run([t, "upgrade-all"]), None))
+    for name, label, args, places in (
+            ("bun", "Bun", ["upgrade"], [".bun/bin"]),
+            ("deno", "Deno", ["upgrade"], [".deno/bin"]),
+            ("juliaup", "Julia", ["update"], [".juliaup/bin"]),
+            ("swiftly", "Swift", ["update", "--assume-yes"], [".local/share/swiftly/bin", ".swiftly/bin"]),
+            ("elan", "Lean", ["update"], [".elan/bin"])):
+        tool = find(name, *places)
+        if tool:
+            found.append((label, lambda t=tool, a=args: run([t, *a]), None))
+    folder = os.environ.get("SDKMAN_DIR") or HOME + "/.sdkman"
+    if os.path.isfile(folder + "/bin/sdkman-init.sh"):
+        found.append(("Java (SDKMAN)", lambda f=folder: sdkman(f), None))
+    return found
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else ""
+    if what == "count":
+        print(sum(count() for _, _, count in languages() if count))
+    elif what == "update":
+        for name, update, _ in languages():
+            print(f"## Updating {name}…", flush=True)
+            if not update():
+                print(f"{name} couldn't be updated this time", flush=True)
+    else:
+        sys.exit("usage: mcos-update-languages count|update")
+
+
+if __name__ == "__main__":
+    main()

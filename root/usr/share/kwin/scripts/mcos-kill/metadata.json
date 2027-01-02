@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [{ "Name": "MC-OS" }],
+        "Category": "Window Management",
+        "Description": "Alt+F4 ends the program in front at once, instead of asking it to close",
+        "EnabledByDefault": true,
+        "Icon": "mcos",
+        "Id": "mcos-kill",
+        "License": "GPL-3.0-or-later",
+        "Name": "Alt+F4 kills the program",
+        "Version": "1.0"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

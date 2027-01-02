@@ -1,0 +1,17 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS, Alt+F4: ends a program at once. Never the desktop's own parts: those would take the whole
+# session, or the password prompts, with them.
+#   mcos-kill-program PID       kill it
+#   mcos-kill-program boxPID    a Secure MC-OS box's window: its process kills the program inside
+signal=KILL pid=$1
+[[ $pid != box* ]] || { signal=USR1; pid=${pid#box}; }
+[[ $pid =~ ^[0-9]+$ ]] && (( pid > 1 )) || exit 2
+exe=$(readlink "/proc/$pid/exe") || exit 0
+case ${exe##*/} in
+    plasmashell | kwin_* | ksmserver* | krunner | kded[0-9] | systemd | Xwayland | sddm* | plasmalogin* | \
+        polkit-kde-authentication-agent-1 | xdg-desktop-portal* | kscreenlocker* | ksplash* | \
+        ksecretd | kwalletd* | gmenudbusmenuproxy | xembedsniproxy | kaccess | org_kde_powerdevil)
+        exit 0 ;;
+esac
+kill -s "$signal" "$pid"

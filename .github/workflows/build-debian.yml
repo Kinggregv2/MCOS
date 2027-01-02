@@ -4,6 +4,8 @@ on:
     branches: [main, "claude/**"]
     paths: ["root/**", "editions/**", "packages/**", ".github/install-test.sh", ".github/update-test.sh", ".github/build-muvm.sh", ".github/build-dolphin-deb.sh", ".github/workflows/build-debian.yml"]
   workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * 1" # weekly: recent Debian updates, without anyone starting it
 
 permissions:
   contents: write # publishing mcos-core as a release
@@ -19,6 +21,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - id: month
+        run: echo "month=$(date -u +%Y-%m)" >>"$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         id: cache
         with:
@@ -26,7 +30,7 @@ jobs:
             mcos-repo
             root/usr/libexec/mcos-sandbox
             root/usr/lib/mcos-sandbox
-          key: debian-parts-${{ hashFiles('packages/dolphin/**', 'packages/muvm/**', '.github/build-muvm.sh', '.github/build-dolphin-deb.sh') }}
+          key: debian-parts-${{ steps.month.outputs.month }}-${{ hashFiles('packages/dolphin/**', 'packages/muvm/**', '.github/build-muvm.sh', '.github/build-dolphin-deb.sh') }}
       - name: Build them in a Debian container
         if: steps.cache.outputs.cache-hit != 'true'
         run: |

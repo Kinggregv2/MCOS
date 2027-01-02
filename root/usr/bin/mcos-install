@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MC OS Setup: the full-screen setup the MC OS USB stick starts into (no desktop).
 #
-# Welcome -> Internet -> Minecraft launcher -> Password -> Erase warning -> Installing -> Done
+# Welcome -> Password -> Erase warning -> Installing -> Done
 #
-# Language, keyboard and time zone are guessed (time zone from the internet) and can be
-# changed from the welcome page. It runs as root inside the "cage" kiosk compositor
+# Nothing else is asked. The keyboard is English (international) and the time zone is guessed from
+# the internet (now with a cable, else by mcos-timezone once the computer is online); "Change" on
+# the welcome page is there for who wants another language or keyboard. It runs as root inside the "cage" kiosk compositor
 # (/usr/libexec/mcos-installer-session, started by mcos-installer.service). Changing the
 # keyboard restarts it with that layout (exit code 42), so the password is typed with the
 # same layout the drive's unlock screen will use.
@@ -18,7 +19,6 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import urllib.request
@@ -28,7 +28,7 @@ from PyQt6.QtCore import QProcess, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QProgressBar, QPushButton,
+    QLabel, QLineEdit, QProgressBar, QPushButton,
     QRadioButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -37,17 +37,20 @@ STATE_DIR = "/run/mcos-install"
 STATE = STATE_DIR + "/state.json"
 LOGO = "/usr/share/mcos/wide-logo.png"
 RESTART_FOR_KEYBOARD = 42
+# US keys; accents and € with the right Alt key. (The plain "intl" one waits after ' and " for a
+# letter, which gets in the way of typing passwords.)
+INTERNATIONAL = "us:altgr-intl"
 
-# language, its name, the keyboard it usually comes with (non-Latin ones: US, so the
+# language, its name, the keyboard it usually comes with (non-Latin ones: English, so the
 # password can be typed at the unlock screen)
 LANGUAGES = [
-    ("en_US.UTF-8", "English (US)", "us"),
+    ("en_US.UTF-8", "English (US)", INTERNATIONAL),
     ("en_GB.UTF-8", "English (UK)", "gb"),
     ("de_DE.UTF-8", "Deutsch", "de"),
     ("fr_FR.UTF-8", "Français", "fr"),
     ("es_ES.UTF-8", "Español", "es"),
     ("it_IT.UTF-8", "Italiano", "it"),
-    ("nl_NL.UTF-8", "Nederlands", "us"),
+    ("nl_NL.UTF-8", "Nederlands", INTERNATIONAL),
     ("pl_PL.UTF-8", "Polski", "pl"),
     ("pt_BR.UTF-8", "Português (Brasil)", "br"),
     ("pt_PT.UTF-8", "Português", "pt"),
@@ -59,11 +62,11 @@ LANGUAGES = [
     ("hu_HU.UTF-8", "Magyar", "hu"),
     ("ro_RO.UTF-8", "Română", "ro"),
     ("tr_TR.UTF-8", "Türkçe", "tr"),
-    ("ru_RU.UTF-8", "Русский", "us"),
-    ("uk_UA.UTF-8", "Українська", "us"),
-    ("ja_JP.UTF-8", "日本語", "us"),
-    ("ko_KR.UTF-8", "한국어", "us"),
-    ("zh_CN.UTF-8", "中文 (简体)", "us"),
+    ("ru_RU.UTF-8", "Русский", INTERNATIONAL),
+    ("uk_UA.UTF-8", "Українська", INTERNATIONAL),
+    ("ja_JP.UTF-8", "日本語", INTERNATIONAL),
+    ("ko_KR.UTF-8", "한국어", INTERNATIONAL),
+    ("zh_CN.UTF-8", "中文 (简体)", INTERNATIONAL),
 ]
 
 
@@ -91,7 +94,7 @@ def keyboard_layouts():
     if not layouts:
         layouts = [("us", "English (US)"), ("gb", "English (UK)"), ("de", "German"),
                    ("fr", "French"), ("es", "Spanish")]
-    return sorted(layouts, key=lambda l: l[1].lower())
+    return [(INTERNATIONAL, "English (international)")] + sorted(layouts, key=lambda l: l[1].lower())
 
 
 def time_zones():
@@ -113,7 +116,7 @@ def save_state(state):
     with open(STATE, "w") as f:
         json.dump(state, f)
     with open(STATE_DIR + "/keyboard", "w") as f:
-        f.write(state.get("keyboard", "us") + "\n")
+        f.write(state.get("keyboard", INTERNATIONAL) + "\n")
 
 
 # ---------------------------------------------------------------- background work
@@ -130,52 +133,6 @@ class Worker(QThread):
             self.done.emit(self.fn(*self.args))
         except Exception as e:  # noqa: BLE001
             self.done.emit(e)
-
-
-def nmcli(*args, timeout=40):
-    return subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
-
-
-def online():
-    r = nmcli("-t", "networking", "connectivity", "check", timeout=15)
-    return r.stdout.strip() == "full"
-
-
-def wifi_list():
-    r = nmcli("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
-              "--rescan", "yes")
-    seen, nets = set(), []
-    for line in r.stdout.splitlines():
-        # -t separates with ':' and escapes ':' in names as '\:'
-        parts, cur, esc = [], "", False
-        for ch in line:
-            if esc:
-                cur += ch
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == ":":
-                parts.append(cur)
-                cur = ""
-            else:
-                cur += ch
-        parts.append(cur)
-        if len(parts) < 4 or not parts[1] or parts[1] in seen:
-            continue
-        seen.add(parts[1])
-        nets.append({"ssid": parts[1], "signal": int(parts[2] or 0),
-                     "secure": parts[3] not in ("", "--"), "connected": parts[0] == "*"})
-    return sorted(nets, key=lambda n: (not n["connected"], -n["signal"]))
-
-
-def wifi_connect(ssid, password):
-    args = ["device", "wifi", "connect", ssid]
-    if password:
-        args += ["password", password]
-    r = nmcli(*args, timeout=60)
-    if r.returncode != 0:
-        return r.stderr.strip() or "Couldn't connect"
-    return None
 
 
 def guess_time_zone():
@@ -295,9 +252,7 @@ class Welcome(Page):
         s = self.setup.state
         lang = next((n for c, n, _ in LANGUAGES if c == s["language"]), s["language"])
         kb = dict(self.setup.layouts).get(s["keyboard"], s["keyboard"])
-        tz = s.get("timezone") or "UTC"
         self.region.setText(f"Language: <b>{lang}</b> &nbsp;·&nbsp; Keyboard: <b>{kb}</b>"
-                            f" &nbsp;·&nbsp; Time zone: <b>{tz.replace('_', ' ')}</b>"
                             f" &nbsp;&nbsp;<a href='change'>Change</a>")
         self.start.setFocus()
 
@@ -372,7 +327,7 @@ class Region(Page):
         s = self.setup.state
         s["language"] = self.lang.currentData()
         tz = self.tz.currentText().replace(" ", "_")
-        if tz in self.setup.zones:
+        if tz in self.setup.zones and tz != s.get("timezone"):
             s["timezone"] = tz
             s["timezone_picked"] = True
         new_kb = self.kb.currentData()
@@ -386,167 +341,6 @@ class Region(Page):
         self.setup.go(self.setup.welcome)
 
 
-class Internet(Page):
-    def __init__(self, setup):
-        super().__init__()
-        self.setup = setup
-        self.workers = []
-        self.body.addWidget(title("Connect to the internet"))
-        self.status = text("Looking for Wi-Fi…")
-        self.body.addWidget(self.status)
-        self.list = QListWidget()
-        f = self.list.font()
-        f.setPointSizeF(f.pointSizeF() * 1.25)
-        self.list.setFont(f)
-        self.list.setSpacing(4)
-        self.list.itemClicked.connect(self.picked)
-        self.body.addWidget(self.list, 1)
-        self.pw_row = QWidget()
-        pw = QHBoxLayout(self.pw_row)
-        pw.setContentsMargins(0, 0, 0, 0)
-        self.pw = QLineEdit()
-        self.pw.setEchoMode(QLineEdit.EchoMode.Password)
-        self.pw.setPlaceholderText("Wi-Fi password")
-        self.pw.setMinimumHeight(44)
-        self.pw.returnPressed.connect(self.connect_wifi)
-        pw.addWidget(self.pw, 1)
-        self.join = big_button("Connect")
-        self.join.clicked.connect(self.connect_wifi)
-        pw.addWidget(self.join)
-        self.pw_row.hide()
-        self.body.addWidget(self.pw_row)
-
-        back = big_button("Back")
-        back.clicked.connect(setup.back)
-        self.buttons.addWidget(back)
-        refresh = big_button("Look again")
-        refresh.clicked.connect(self.scan)
-        self.buttons.addWidget(refresh)
-        self.buttons.addStretch(1)
-        self.next = big_button("Next", primary=True)
-        self.next.clicked.connect(setup.next)
-        self.buttons.addWidget(self.next)
-
-    def background(self, fn, then, *args):
-        w = Worker(fn, *args)
-        w.done.connect(then)
-        w.finished.connect(lambda: self.workers.remove(w))
-        self.workers.append(w)
-        w.start()
-
-    def shown(self):
-        self.next.setText("Next")
-        self.background(online, self.checked)
-
-    def checked(self, ok):
-        if ok is True:
-            self.status.setText("✔ Connected to the internet.")
-            self.next.setText("Next")
-            self.setup.internet_up()
-        else:
-            self.status.setText("Pick your Wi-Fi. No internet? You can still install: "
-                                "press Skip.")
-            self.next.setText("Skip")
-        self.scan()
-
-    def scan(self):
-        self.list.clear()
-        self.list.addItem("Looking for Wi-Fi…")
-        self.background(wifi_list, self.scanned)
-
-    def scanned(self, nets):
-        self.list.clear()
-        if isinstance(nets, Exception) or not nets:
-            self.list.addItem("No Wi-Fi found. A network cable works too.")
-            return
-        for n in nets:
-            bars = "▂▄▆█"[:max(1, min(4, n["signal"] // 25 + 1))]
-            label = f"{n['ssid']}    {bars}" + ("  🔒" if n["secure"] else "")
-            if n["connected"]:
-                label += "    ✔ connected"
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, n)
-            self.list.addItem(item)
-
-    def picked(self, item):
-        n = item.data(Qt.ItemDataRole.UserRole)
-        if not n or n["connected"]:
-            return
-        self.ssid = n["ssid"]
-        if n["secure"]:
-            self.pw.clear()
-            self.pw.setPlaceholderText(f"Password for {n['ssid']}")
-            self.pw_row.show()
-            self.pw.setFocus()
-        else:
-            self.connect_wifi()
-
-    def connect_wifi(self):
-        self.status.setText(f"Connecting to {self.ssid}…")
-        self.join.setEnabled(False)
-        self.background(wifi_connect, self.connected, self.ssid, self.pw.text())
-
-    def connected(self, error):
-        self.join.setEnabled(True)
-        if error:
-            self.status.setText("Couldn't connect. Check the password and try again.")
-            return
-        self.pw_row.hide()
-        self.pw.clear()
-        self.background(online, self.checked)
-
-
-class Launcher(Page):
-    def __init__(self, setup):
-        super().__init__()
-        self.setup = setup
-        self.body.addStretch(1)
-        self.body.addWidget(title("Which Minecraft launcher do you want?"))
-        self.body.addWidget(text("Only the one you pick is installed."))
-        self.group = QButtonGroup(self)
-        self.cards = {}
-        for key, name, about in (
-            ("mcos-launcher", "MC OS Launcher",
-             "Made for MC OS. Easy modpacks, and Minecraft and your mods update by "
-             "themselves. Recommended."),
-            ("atlauncher", "ATLauncher",
-             "The classic launcher, with thousands of ready-made modpacks."),
-        ):
-            card = QFrame()
-            card.setFrameShape(QFrame.Shape.StyledPanel)
-            lay = QVBoxLayout(card)
-            lay.setContentsMargins(18, 14, 18, 14)
-            radio = QRadioButton(name)
-            f = radio.font()
-            f.setPointSizeF(f.pointSizeF() * 1.5)
-            f.setWeight(QFont.Weight.DemiBold)
-            radio.setFont(f)
-            self.group.addButton(radio)
-            lay.addWidget(radio)
-            lay.addWidget(text(about, 1.1))
-            card.mousePressEvent = lambda _e, r=radio: r.setChecked(True)
-            self.cards[key] = radio
-            self.body.addWidget(card)
-            # only what's on the USB stick (both are, on a normal build)
-            card.setVisible(bool(shutil.which(key)) or not os.path.exists("/run/rootfsbase"))
-        self.cards["mcos-launcher"].setChecked(True)
-        if not shutil.which("mcos-launcher") and shutil.which("atlauncher"):
-            self.cards["atlauncher"].setChecked(True)
-        self.body.addStretch(2)
-
-        back = big_button("Back")
-        back.clicked.connect(setup.back)
-        self.buttons.addWidget(back)
-        self.buttons.addStretch(1)
-        nxt = big_button("Next", primary=True)
-        nxt.clicked.connect(self.finish)
-        self.buttons.addWidget(nxt)
-
-    def finish(self):
-        self.setup.state["launcher"] = next(k for k, r in self.cards.items() if r.isChecked())
-        self.setup.next()
-
-
 class Password(Page):
     def __init__(self, setup):
         super().__init__()
@@ -554,9 +348,9 @@ class Password(Page):
         self.body.addStretch(1)
         self.body.addWidget(title("Choose a password"))
         self.body.addWidget(text(
-            "You type it every time the computer starts, and when MC OS asks for it to change "
-            "settings. <b>Don't forget it:</b> without it, nobody can get into this computer's "
-            "files, not even us."))
+            "It locks this computer's drive: you type it when the computer starts. It's the only "
+            "password MC OS has. <b>Don't forget it:</b> without it, nobody can get to your files, "
+            "not even us."))
         self.pw = QLineEdit()
         self.again = QLineEdit()
         for field, hint in ((self.pw, "Password"), (self.again, "Type it again")):
@@ -736,7 +530,8 @@ class Done(Page):
         self.body.addStretch(1)
         self.body.addWidget(title("MC OS is installed!"))
         self.body.addWidget(text("Take the USB stick out, then press Restart. When the "
-                                 "computer starts, type your password and you're in."))
+                                 "computer starts, type your password and you're in. More apps are in "
+                                 "the MCOS Store."))
         self.body.addStretch(2)
         self.buttons.addStretch(1)
         b = big_button("Restart", primary=True)
@@ -772,8 +567,7 @@ class Setup(QStackedWidget):
         self.setWindowIcon(QIcon.fromTheme("mcos"))
         self.auto = auto
         saved = load_state()
-        self.state = {"language": "en_US.UTF-8", "keyboard": "us", "timezone": "UTC",
-                      "launcher": "mcos-launcher"}
+        self.state = {"language": "en_US.UTF-8", "keyboard": INTERNATIONAL, "timezone": "UTC"}
         self.state.update(saved)
         self.state.pop("password", None)
         self.layouts = keyboard_layouts()
@@ -783,23 +577,20 @@ class Setup(QStackedWidget):
 
         self.welcome = Welcome(self)
         self.region_page = Region(self)
-        self.internet = Internet(self)
-        self.launcher = Launcher(self)
         self.password = Password(self)
         self.erase = Erase(self)
         self.installing = Installing(self)
         self.done_page = Done(self)
         self.failed = Failed(self)
-        self.flow = [self.welcome, self.internet, self.launcher, self.password, self.erase]
-        for p in (self.welcome, self.region_page, self.internet, self.launcher, self.password,
-                  self.erase, self.installing, self.done_page, self.failed):
+        self.flow = [self.welcome, self.password, self.erase]
+        for p in (self.welcome, self.region_page, self.password, self.erase, self.installing,
+                  self.done_page, self.failed):
             self.addWidget(p)
-        self.launcher.cards.get(self.state["launcher"], self.launcher.cards["mcos-launcher"]
-                                ).setChecked(True)
         self.history = []
         self.go(self.welcome, remember=False)
         if find_drives:
             self.refresh_drives()
+            self.guess_time_zone()
         if auto:
             QTimer.singleShot(3000, self.auto_step)
 
@@ -837,7 +628,7 @@ class Setup(QStackedWidget):
             self.setCurrentWidget(page)
             page.shown()
 
-    def internet_up(self):
+    def guess_time_zone(self):
         if self.state.get("timezone_picked") or self.tz_worker:
             return
         self.tz_worker = Worker(guess_time_zone)
@@ -852,8 +643,8 @@ class Setup(QStackedWidget):
     def install(self):
         self.history.clear()
         self.go(self.installing, remember=False)
-        cfg = {k: self.state[k] for k in ("disk", "password", "launcher", "language",
-                                          "keyboard", "timezone")}
+        cfg = {k: self.state[k] for k in ("disk", "password", "language", "keyboard", "timezone")}
+        cfg["timezone_known"] = cfg["timezone"] != "UTC" or bool(self.state.get("timezone_picked"))
         cfg["test"] = self.auto
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -895,10 +686,6 @@ class Setup(QStackedWidget):
         cur = self.currentWidget()
         if cur is self.welcome:
             self.next()
-        elif cur is self.internet:
-            self.next()
-        elif cur is self.launcher:
-            self.launcher.finish()
         elif cur is self.password:
             self.password.pw.setText("mcos-test")
             self.password.again.setText("mcos-test")
@@ -928,17 +715,9 @@ def screenshots(folder):
                 {"path": "/dev/sda", "size": 2000398934016, "model": "WD Blue",
                  "usb": False, "big_enough": True}]
     s.state["timezone"] = "Europe/Berlin"
-    s.internet.shown = lambda: None
-    s.internet.status.setText("Pick your Wi-Fi. No internet? You can still install: "
-                              "press Skip.")
-    s.internet.next.setText("Skip")
-    s.internet.scanned([{"ssid": "Home Wi-Fi", "signal": 82, "secure": True, "connected": False},
-                        {"ssid": "Neighbours", "signal": 40, "secure": True, "connected": False},
-                        {"ssid": "Cafe Free", "signal": 20, "secure": False,
-                         "connected": False}])
-    pages = [("1-welcome", s.welcome), ("2-region", s.region_page), ("3-internet", s.internet),
-             ("4-launcher", s.launcher), ("5-password", s.password), ("6-erase", s.erase),
-             ("7-installing", s.installing), ("8-done", s.done_page), ("9-failed", s.failed)]
+    pages = [("1-welcome", s.welcome), ("2-region", s.region_page), ("3-password", s.password),
+             ("4-erase", s.erase), ("5-installing", s.installing), ("6-done", s.done_page),
+             ("7-failed", s.failed)]
     s.show()
     for name, page in pages:
         s.go(page, remember=False)

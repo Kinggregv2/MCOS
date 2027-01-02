@@ -23,15 +23,6 @@
 		</source>
 	</repository>
 
-	<!-- Prism Launcher, unmodified, from its official Copr (prismlauncher.org/download/linux).
-	     Its key is fetched by .github/build-iso.sh; the installed system keeps it through
-	     root/etc/yum.repos.d/mcos-prismlauncher.repo so MC-OS Update brings Prism's updates. -->
-	<repository type="rpm-md" alias="prismlauncher">
-		<source path="https://download.copr.fedorainfracloud.org/results/g3tchoo/prismlauncher/fedora-$releasever-$basearch/">
-			<signing key="file:///tmp/prismlauncher-copr.gpg"/>
-		</source>
-	</repository>
-
 	<!-- Packages MC-OS rebuilds itself (made by .github/build-iso.sh), e.g. Dolphin -->
 	<repository type="rpm-md" alias="mcos" priority="1" package_gpgcheck="false">
 		<source path="this://./mcos-repo"/>
@@ -67,39 +58,24 @@
 		<!-- One update icon in the tray: MC-OS Update replaces Discover's -->
 		<ignore name="plasma-discover-notifier"/>
 
-		<!-- Keeps RPM Fusion enabled on the installed system (Discord, NVIDIA drivers). -->
+		<!-- Keeps RPM Fusion enabled on the installed system (NVIDIA drivers, Discord). -->
 		<package name="rpmfusion-free-release"/>
 		<package name="rpmfusion-nonfree-release"/>
 
 		<!-- Apps added -->
-		<package name="gimp"/>     <!-- GIMP image editor, installed by default -->
 		<package name="ark"/>      <!-- extracts zips on double-click, see root/usr/share/applications/mcos-extract.desktop -->
 		<package name="vlc"/>      <!-- default media player, see root/etc/xdg/mimeapps.list -->
-		<package name="discord" arch="x86_64"/>  <!-- Discord, from RPM Fusion nonfree; preinstalled (user asked Dec 21); Discord has no ARM version -->
-		<!-- MCBROWSER: becomes the MC-Browser package when .github/build-iso.sh finds its release -->
-		<package name="audionodes"/>  <!-- Audio Nodes, from its GitHub release (mcos-repo) -->
 		<!-- MC-OS Sandbox: other Linux packages run in their own small VM -->
 		<package name="podman"/>   <!-- builds each sandbox's files -->
 		<package name="muvm"/>     <!-- brings libkrun, its kernel and passt; MC-OS runs its patched build -->
 		<package name="mcos-core"/>  <!-- MC-OS's own programs (.github/build-mcos-core.sh), updated by MC-OS Update -->
+		<package name="flatpak"/>
 		<package name="fwupd"/>    <!-- firmware updates, done by MC-OS Update -->
 		<package name="tor"/>      <!-- "through Tor" internet for sandboxed apps -->
-		<!-- Minecraft updater: tests updated modpacks in a game nobody sees (virtual screen) -->
-		<package name="xorg-x11-server-Xvfb"/>
-		<package name="xorg-x11-xauth"/>  <!-- xvfb-run needs it -->
 		<package name="libnotify"/>       <!-- notify-send: tells the player what was updated -->
 		<package name="plasma-systemmonitor"/>  <!-- task manager: Ctrl+Shift+Esc, see root/etc/skel/.config/kglobalshortcutsrc -->
 
-		<!-- Minecraft, console style: the "MC OS" login session (root/usr/bin/mcos-minecraft-session) -->
-		<package name="prismlauncher"/>     <!-- unmodified, so its Microsoft sign-in works -->
-		<package name="java-25-openjdk"/>   <!-- Minecraft 26.x needs Java 25 (Prism downloads older ones itself) -->
-		<package name="gamescope"/>         <!-- fullscreen game compositor the session runs in -->
-		<!-- MCOSLAUNCHER: becomes the MC OS launcher package when .github/build-iso.sh finds its release -->
-		<!-- ATLAUNCHER: becomes the ATLauncher package when .github/build-atlauncher.sh made it -->
-		<!-- MCOSSERVER: becomes the MC OS Server package when .github/build-iso.sh finds its release -->
 		<!-- MCOSSTORE: becomes the MCOS Store package when .github/build-iso.sh finds its release -->
-		<!-- MCSHARE: becomes the MC Share package when .github/build-iso.sh finds its release -->
-		<package name="python3-keyring"/>  <!-- MCOS Store keeps its GitHub sign-in in KDE Wallet -->
 
 		<!-- Media: VLC replaces the players; no paint app -->
 		<ignore name="dragon"/>
@@ -109,9 +85,8 @@
 		<ignore name="plasma-welcome"/>  <!-- KDE's Welcome Center: not wanted -->
 		<ignore name="plasma-welcome-fedora"/>
 
-		<!-- Internet: no browser (MC-OS will ship its own), no email/PIM -->
-		<ignore name="firefox"/>
-		<ignore name="firefox-langpacks"/>
+		<package name="firefox"/>  <!-- a web browser; MC-Browser is in the MCOS Store -->
+		<!-- Internet: no email/PIM -->
 		<ignore name="kmail"/>
 		<ignore name="kontact"/>
 		<ignore name="korganizer"/>
@@ -127,6 +102,32 @@
 		<ignore name="kpat"/>
 		<ignore name="kmouth"/>
 		<ignore name="qrca"/>
+		<!-- Apps come from the MCOS Store, and most people never need these -->
+		<ignore name="plasma-discover"/>
+		<ignore name="plasma-discover-flatpak"/>
+		<ignore name="plasma-discover-packagekit"/>
+		<ignore name="plasma-discover-kns"/>
+		<ignore name="kde-connect"/>
+		<ignore name="kdeconnectd"/>
+		<ignore name="kde-partitionmanager"/>
+		<ignore name="filelight"/>
+		<ignore name="kfind"/>
+		<ignore name="khelpcenter"/>
+		<ignore name="kcharselect"/>
+		<ignore name="kdebugsettings"/>
+		<ignore name="kjournald"/>
+		<ignore name="kamoso"/>
+		<ignore name="krdc"/>
+		<ignore name="krfb"/>
+		<ignore name="ktorrent"/>
+		<ignore name="skanpage"/>
+		<ignore name="toolbox"/>
+		<ignore name="kwalletmanager"/>
+		<ignore name="kwalletmanager5"/>
+		<ignore name="plasma-vault"/>
+		<ignore name="plasma-browser-integration"/>
+		<ignore name="plasma-disks"/>
+		<ignore name="firewall-config"/>
 	</packages>
 
 	<!-- Not on the ISO: offered in MC-OS Apps (root/usr/bin/mcos-apps) instead. -->

@@ -1,0 +1,13 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: after files were erased (libmcos-erase.so writes down on which drives), tells those drives
+# which space is free (TRIM): that's what makes an SSD really erase it. Run by mcos-trim-freed.path,
+# once nothing has been erased for a few seconds.
+set -uo pipefail
+list=$XDG_RUNTIME_DIR/mcos-trim-freed.list
+while (( $(date +%s) - $(stat -c %Y "$list" 2>/dev/null || echo 0) < 8 )); do sleep 4; done
+mv -f "$list" "$list.now" 2>/dev/null || exit 0
+mapfile -t drives < <(sort -u "$list.now")
+rm -f "$list.now"
+(( ${#drives[@]} == 0 )) || pkexec /usr/libexec/mcos-trim "${drives[@]}"
+exit 0

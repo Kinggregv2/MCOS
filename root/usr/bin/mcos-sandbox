@@ -636,7 +636,7 @@ def open_package(path):
     if not ask.exec():
         return 0
     if ask.choice == "install":
-        installer = ["plasma-discover", "--local-filename"] if NATIVE == "rpm" else ["mcos-store"]
+        installer = ["mcos-store"]
         subprocess.Popen(installer + [path], start_new_session=True)
         remember_source(path, "rpm")  # (rpm: this system's own kind)
         return 0

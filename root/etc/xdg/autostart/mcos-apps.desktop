@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=MC-OS Apps (first start)
-Exec=/usr/bin/mcos-apps --first-run
-Icon=mcos-apps
-NoDisplay=true
-X-KDE-autostart-phase=2

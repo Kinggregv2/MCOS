@@ -3,7 +3,7 @@
 # MC-OS secure delete: erases files so they can't be recovered.
 #
 # Dolphin runs this for "Delete" (Shift+Delete, or Delete in the right-click menu);
-# "Move to Trash" and "Empty Trash" stay as they always were. See packages/dolphin/.
+# Emptying the Trash and moving to another drive overwrite too: packages/mcos-erase/.
 #
 #   mcos-secure-delete [--yes] [--no-gui] [--] PATH...
 #

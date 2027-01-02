@@ -82,9 +82,10 @@ if [ -e /usr/lib/mcos/libmcos-erase.so ] && [ "$n" = 2 ]; then  # what's deleted
     pkill -x dolphin
     dd if=/dev/urandom of=/home/mcos/secret bs=1M count=3 status=none; chown mcos: /home/mcos/secret
     k=$(command -v kioclient kioclient6 | head -n1)
-    user LD_PRELOAD=/usr/lib/mcos/libmcos-erase.so "$k" --noninteractive move /home/mcos/secret trash:/ >/tmp/erase.log 2>&1
-    ls /home/mcos/.local/share/Trash/files | grep -q secret || say "erase=not in the Trash"
-    user LD_PRELOAD=/usr/lib/mcos/libmcos-erase.so ktrash6 --empty >>/tmp/erase.log 2>&1
+    rm -f /run/user/$(id -u mcos)/mcos-trim-freed.list
+    user QT_QPA_PLATFORM=offscreen LD_PRELOAD=/usr/lib/mcos/libmcos-erase.so "$k" --noninteractive move /home/mcos/secret trash:/ >/tmp/erase.log 2>&1
+    ls /home/mcos/.local/share/Trash/files | grep -q secret || { say "erase=not in the Trash"; sed "s/^/MCOS-LOG: /" /tmp/erase.log >/dev/console; }
+    user QT_QPA_PLATFORM=offscreen LD_PRELOAD=/usr/lib/mcos/libmcos-erase.so ktrash6 --empty >>/tmp/erase.log 2>&1
     sleep 2; [ -z "$(ls /home/mcos/.local/share/Trash/files)" ] || say "erase=Trash not empty"
     [ -e /run/user/$(id -u mcos)/mcos-trim-freed.list ] || say "erase=nothing overwritten"
     sleep 25; [ ! -e /run/user/$(id -u mcos)/mcos-trim-freed.list ] || say "erase=no TRIM"
@@ -92,6 +93,7 @@ if [ -e /usr/lib/mcos/libmcos-erase.so ] && [ "$n" = 2 ]; then  # what's deleted
 elif [ "$n" = 2 ]; then
     say "erase=no library"
 fi
+ls /tmp/.X11-unix 2>/dev/null | grep -q X && say "x11=ok" || { say "x11=missing"; { ls -ld /tmp /tmp/.X11-unix; findmnt /tmp; systemctl --no-pager status systemd-tmpfiles-setup sddm | head -40; } 2>&1 | sed 's/^/MCOS-LOG: /' >/dev/console; }
 say "taskbar: $(grep -h '^launchers=' /home/mcos/.config/plasma-org.kde.plasma.desktop-appletsrc | head -n1)  browser: $(user xdg-mime query default x-scheme-handler/https) video: $(user xdg-mime query default video/mp4)"
 user gdbus call --session --dest org.kde.LogoutPrompt --object-path /LogoutPrompt --method org.kde.LogoutPrompt.promptAll >/dev/console 2>&1 || say "power menu=failed"
 sleep 6
@@ -215,6 +217,7 @@ start update 'MCOS-TEST: idle' 1500
 has update 'MCOS-TEST: power button: primaryActions=3 systemFavorites=shutdown' || { echo "::error::the start menu's power button isn't MC OS's"; exit 1; }
 { [[ ${MCOS_CURRENT:-} ]] || has update 'MCOS-TEST: erase=checked'; } &&
     ! has update 'MCOS-TEST: erase=(home|Trash|not .*)|MCOS-TEST: erase=no (path|TRIM)' || { echo "::error::deleted files aren't overwritten"; exit 1; }
+has update 'MCOS-TEST: x11=ok' || { echo "::error::programs made for X11 don't start"; exit 1; }
 expect update 'version=2 desktop=yes try=off back=no'
 if [[ $system == debian ]]; then
     has update 'MCOS-TEST: kernel=ok' || { echo "::error::a kernel couldn't be installed"; exit 1; }

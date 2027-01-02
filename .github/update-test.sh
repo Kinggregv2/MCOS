@@ -97,13 +97,14 @@ fi
 ls /tmp/.X11-unix 2>/dev/null | grep -q X && say "x11=ok" || { say "x11=missing"; { ls -ld /tmp /tmp/.X11-unix; findmnt /tmp; systemctl --no-pager status systemd-tmpfiles-setup sddm | head -40; } 2>&1 | sed 's/^/MCOS-LOG: /' >/dev/console; }
 if [ "$n" = 2 ] && [ -e /usr/libexec/mcos-kill-program ]; then  # Alt+F4: gone at once, without being asked
     printf 'import sys\nfrom PyQt6.QtWidgets import QApplication, QLabel\na = QApplication(sys.argv)\nw = QLabel("Alt+F4 test")\nw.closeEvent = lambda e: (print("asked", flush=True), e.ignore())\nw.show()\na.exec()\n' >/tmp/alt-f4.py
-    (user QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=wayland-0 python3 /tmp/alt-f4.py >/tmp/alt-f4.log 2>&1) &
+    screen=$(user systemctl --user show-environment | grep '^WAYLAND_DISPLAY=')
+    (user QT_QPA_PLATFORM=wayland QT_FORCE_STDERR_LOGGING=1 "${screen:-WAYLAND_DISPLAY=wayland-0}" python3 /tmp/alt-f4.py >/tmp/alt-f4.log 2>&1) &
     sleep 8
     desktop=$(pgrep -x plasmashell | head -n1)
     say "press Alt+F4 now"
     for _ in $(seq 20); do sleep 1; pgrep -f '^python3 /tmp/alt-f4.py' >/dev/null || break; done
-    if pgrep -f '^python3 /tmp/alt-f4.py' >/dev/null; then say "alt+f4=still running"; elif [ -s /tmp/alt-f4.log ]; then say "alt+f4=ended by itself"; else say "alt+f4=killed"; fi
-    { cat /tmp/alt-f4.log; user journalctl --user -b --no-pager -n 8 -u 'mcos-kill@*'; grep -h "MC-OS Kill\|^Window Close" /home/mcos/.config/kglobalshortcutsrc; } 2>&1 | sed 's/^/MCOS-LOG: /' >/dev/console
+    if pgrep -f '^python3 /tmp/alt-f4.py' >/dev/null; then say "alt+f4=still running"; elif grep -q "^asked" /tmp/alt-f4.log; then say "alt+f4=asked it to close"; elif grep -q "^Killed" /tmp/alt-f4.log; then say "alt+f4=killed"; else say "alt+f4=ended by itself"; fi
+    { echo "$screen"; cat /tmp/alt-f4.log; user journalctl --user -b --no-pager -n 8 -u 'mcos-kill@*'; grep -h "MC-OS Kill\|^Window Close" /home/mcos/.config/kglobalshortcutsrc; } 2>&1 | sed 's/^/MCOS-LOG: /' >/dev/console
     [ "$(pgrep -x plasmashell | head -n1)" = "$desktop" ] || say "alt+f4=ended the desktop"
 fi
 say "taskbar: $(grep -h '^launchers=' /home/mcos/.config/plasma-org.kde.plasma.desktop-appletsrc | head -n1)  browser: $(user xdg-mime query default x-scheme-handler/https) video: $(user xdg-mime query default video/mp4)"
@@ -153,11 +154,11 @@ prepare_step() {  # prepare_step VERSION: the next start updates to it
         label system_conf_t "$mnt/etc/yum.repos.d/mcos-test.repo"
     fi
     if [[ ${MCOS_CURRENT:-} ]]; then  # (written into the files there, which keeps their SELinux labels)
-        (cd "$(dirname "$0")/../root" && find usr -type f -print0) | while IFS= read -r -d '' f; do
+        (cd "$(dirname "$0")/../root" && find usr etc/xdg/autostart -type f -print0) | while IFS= read -r -d '' f; do
             new=0; sudo test -e "$mnt/$f" || new=1
             sudo mkdir -p "$(dirname "$mnt/$f")"
             sudo cp "$(dirname "$0")/../root/$f" "$mnt/$f"
-            (( ! new )) || label "$([[ $f == */bin/* || $f == */libexec/* ]] && echo bin_t || echo usr_t)" "$mnt/$f"
+            (( ! new )) || label "$([[ $f == */bin/* || $f == */libexec/* ]] && echo bin_t || { [[ $f == etc/* ]] && echo etc_t || echo usr_t; })" "$mnt/$f"
         done
     fi
     # the released MC-OS programs would replace the ones being tested

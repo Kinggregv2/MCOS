@@ -100,8 +100,8 @@ check "the user's files are still there" inside bank 'grep -qx secret-file /home
 check "throwaway browser" $B throwaway
 sleep 20; shot 3-throwaway
 refuse "the browser has its own window too" inside throwaway-1 'pgrep -x Xwayland'
-check "the browser runs in it" inside throwaway-1 'pgrep -f firefox-esr'
-inside throwaway-1 'pkill -f firefox-es[r]'; sleep 25
+check "the browser runs in it" inside throwaway-1 'pgrep -x mcbrowser'
+inside throwaway-1 'pkill -x mcbrowser'; sleep 25
 refuse "closing it deletes everything in it" test -e /var/lib/mcos-boxes/boxes/throwaway-1
 check "Tor box is made" $B create Private purple tor
 check "Tor box starts" $B start private
@@ -197,7 +197,7 @@ cb() { user timeout 5 wl-paste -n 2>/dev/null; }
 is() { [ "$2" = "$3" ] && ok "$1" || bad "$1: '$2', not '$3'"; }
 front() { $B launch "$1" "$2" >/dev/null 2>&1; sleep 5; DISPLAY=:9 xdotool mousemove 700 450 click 1; sleep .5; }
 user sh -c 'printf "of the main system" | wl-copy'
-for b in work bank; do inside $b 'pkill mousepad; pkill foot; pkill galculator; pkill -i thunar; pkill firefox-esr' >/dev/null; done; sleep 2
+for b in work bank; do inside $b 'pkill mousepad; pkill foot; pkill galculator; pkill -i thunar' >/dev/null; done; sleep 2
 front bank org.xfce.mousepad; DISPLAY=:9 xdotool type "bank text"; k ctrl+a; k ctrl+c
 is "copying inside a box doesn't reach the main system" "$(cb)" "of the main system"
 k ctrl+shift+c; is "Ctrl+Shift+C copies it to the main system" "$(cb)" "bank text"
@@ -218,6 +218,7 @@ send note.txt; wait $!; check "a text arrives" grep -qx "hi there" /home/tester/
 send tool.pdf; sleep 3; shot 8-warning; DISPLAY=:9 xdotool key Return; wait $!
 refuse "anything else only after a second question, where no is the usual answer" sh -c 'ls /home/tester/Downloads | grep tool'
 refuse "the boxes for opening pictures are gone" sh -c 'sleep 5; ls /var/lib/mcos-boxes/boxes | grep picture'
+. /tests/senses.sh
 # how fast windows are: a stand-in desktop without a speed limit, and a window that changes completely in every frame
 mkdir -p /tmp/fast; chmod 777 /tmp/fast
 runuser -u tester -- python3 /tests/frames.py desktop /tmp/fast/d & sleep 1

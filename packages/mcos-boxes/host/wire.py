@@ -106,7 +106,7 @@ class Side:
 
 
 HEAD = struct.Struct("=BII")  # what follows, how long it is, number of the pipe
-MESSAGES, MEMORY, FILE, PIPE, DATA, END = range(6)
+MESSAGES, MEMORY, FILE, PIPE, DATA, END, KILL = range(7)
 MAX_FILE = 4 << 20       # a keyboard layout
 MAX_PIPES = 64
 
@@ -119,6 +119,7 @@ class Wire(Side):
         self.raw, self.number = bytearray(), 0
         self.readers = {}  # number: end of a pipe that somebody here writes to
         self.writers = {}  # number: [fd, waiting data, how much, whether it's over]
+        self.kill = None   # what to do when the other side wants the program to end at once
 
     def frame(self, what, data=b"", number=0):
         self.queue(HEAD.pack(what, len(data), number) + data)
@@ -146,7 +147,7 @@ class Wire(Side):
         at = 0
         while len(self.raw) - at >= HEAD.size:
             what, size, number = HEAD.unpack_from(self.raw, at)
-            if size > MAX_FILE or what > END:
+            if size > MAX_FILE or what > KILL:
                 raise Refused("bad data")
             if len(self.raw) - at - HEAD.size < size:
                 break
@@ -159,6 +160,11 @@ class Wire(Side):
     def take(self, what, data, number):
         if what == MESSAGES:
             self.data += data
+            return
+        if what == KILL:
+            if self.kill is None:
+                raise Refused("bad data")
+            self.kill()
             return
         if len(self.fds) > 256 or len(self.readers) > MAX_PIPES:
             raise Refused("too many files")

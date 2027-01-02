@@ -9,7 +9,10 @@ import glob
 import mmap
 import os
 import select
+import signal
 import socket
+import struct
+import subprocess
 import sys
 import threading
 import time
@@ -115,6 +118,26 @@ class Program:
         self.app, self.host, self.memory = Side(app), Wire(host), memory
         self.objects = {1: "wl_display"}
         self.pools, self.buffers, self.surfaces = {}, {}, {}
+        self.pid = struct.unpack("3i", app.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+        self.host.kill = lambda: threading.Thread(target=self.kill, daemon=True).start()
+
+    def kill(self):
+        """Alt+F4 on the main system. Older programs share one window: there it's the one in front."""
+        pid = self.pid
+        with open(f"/proc/{pid}/comm") as f:
+            older = f.read().strip() == "Xwayland"
+        if older:
+            def prop(*args):
+                r = subprocess.run(["xprop", "-display", ":0", *args], stdout=subprocess.PIPE, text=True, timeout=5)
+                return r.stdout.split()[-1] if r.stdout else ""
+            window = prop("-root", "_NET_ACTIVE_WINDOW")
+            if window.startswith("0x") and int(window, 16):
+                owner = prop("-id", window, "_NET_WM_PID")
+                if not owner.isdigit():
+                    subprocess.run(["xkill", "-display", ":0", "-id", window], timeout=5)
+                    return
+                pid = int(owner)
+        os.kill(pid, signal.SIGKILL)
 
     def run(self):
         app, host = self.app, self.host

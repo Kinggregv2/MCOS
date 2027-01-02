@@ -1,0 +1,2 @@
+// The box's user may do everything in the box, without a password there isn't
+polkit.addRule(function(action, subject) { if (subject.user == "user") return polkit.Result.YES; });

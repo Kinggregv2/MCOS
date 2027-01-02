@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 out=$(realpath -m "$1") work=${WORK:-/tmp/mcos-box-image}
-apt-get install -y -qq --no-install-recommends mmdebstrap extlinux syslinux-common qemu-utils e2fsprogs ca-certificates python3 libwayland-dev wayland-protocols >/dev/null
+apt-get install -y -qq --no-install-recommends mmdebstrap extlinux syslinux-common qemu-utils e2fsprogs ca-certificates python3 curl libwayland-dev wayland-protocols >/dev/null
 rm -rf "$work"; mkdir -p "$work"
 packages="linux-image-amd64 systemd-sysv systemd-timesyncd udev dbus dbus-user-session libpam-systemd sudo apt-utils
  ca-certificates debian-archive-keyring unattended-upgrades locales iproute2 procps less socat
@@ -12,31 +12,39 @@ packages="linux-image-amd64 systemd-sysv systemd-timesyncd udev dbus dbus-user-s
  shared-mime-info libgtk-3-bin libglib2.0-bin x11-utils python3 python3-gi gir1.2-gtk-3.0 librsvg2-common adwaita-icon-theme dconf-gsettings-backend
  pipewire pipewire-pulse wireplumber pulseaudio-utils fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core
  xarchiver thunar-archive-plugin zip unzip webp-pixbuf-loader libavif-gdk-pixbuf heif-gdk-pixbuf
+ v4l2loopback-dkms linux-headers-amd64
+ gvfs gvfs-backends udisks2 polkitd ntfs-3g exfatprogs dosfstools
  network-manager wpasupplicant wireless-regdb nftables dnsmasq tor wireguard-tools
  firmware-iwlwifi firmware-realtek firmware-atheros firmware-mediatek firmware-brcm80211 firmware-misc-nonfree"
+python3 guest/update.py download "$work/mcbrowser.deb"
 mmdebstrap --variant=important --include="$(echo $packages | tr ' ' ,)" \
     --aptopt='APT::Install-Recommends "false"' ${MCOS_APT_CONF:+--aptopt="$MCOS_APT_CONF"} \
     --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-include=/usr/share/doc/*/copyright' \
     --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt=force-unsafe-io \
+    --customize-hook="copy-in $work/mcbrowser.deb /var/tmp" \
+    --customize-hook='chroot "$1" sh -c "apt-get install -y /var/tmp/mcbrowser.deb && rm /var/tmp/mcbrowser.deb"' \
     trixie "$work/system" guest/root/etc/apt/sources.list.d/debian.sources
 s=$work/system
 rm -f "$s/etc/apt/sources.list" "$s"/etc/apt/sources.list.d/0000*
 cp -a --no-preserve=ownership guest/root/. "$s/"
 chmod 440 "$s/etc/sudoers.d/mcos"
 install -m 644 guest/*.py host/wire.py "$s/usr/lib/mcos-box/"
+languages=../../root/usr/libexec/mcos-update-languages
+[ ! -f $languages ] || install -m 755 $languages "$s/usr/lib/mcos-box/"
 python3 make-protocol.py >"$s/usr/lib/mcos-box/protocol.py"
 chroot "$s" bash -euc '
-useradd -m -u 1000 -s /bin/bash -G audio,video user
+useradd -m -u 1000 -s /bin/bash -G audio,video,plugdev,dialout user
 passwd -l root >/dev/null
 mkdir -p /var/lib/systemd/linger; touch /var/lib/systemd/linger/user
 systemctl -q enable mcos-box-agent mcos-box-home NetworkManager
 systemctl -q disable dnsmasq tor nftables apparmor 2>/dev/null || true
 systemctl -q disable getty@tty1 || true
 systemctl -q mask NetworkManager-wait-online systemd-networkd
-systemctl -q --global enable mcos-windows mcos-sound mcos-x11.socket pipewire.socket pipewire-pulse.socket wireplumber
+systemctl -q --global enable mcos-windows mcos-sound mcos-devices mcos-x11.socket pipewire.socket pipewire-pulse.socket wireplumber
 echo "en_US.UTF-8 UTF-8" >/etc/locale.gen; locale-gen >/dev/null; echo LANG=en_US.UTF-8 >/etc/default/locale
 sed -i "s/^MODULES=.*/MODULES=list/" /etc/initramfs-tools/initramfs.conf
 printf "virtio_pci\nvirtio_blk\next4\n" >>/etc/initramfs-tools/modules
+ls /lib/modules/*/updates/dkms/v4l2loopback.ko*
 update-initramfs -u -k all >/dev/null 2>&1
 update-desktop-database
 : >/etc/machine-id; rm -f /var/lib/dbus/machine-id /var/lib/systemd/random-seed

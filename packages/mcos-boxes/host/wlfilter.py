@@ -25,13 +25,14 @@ import json
 import os
 import re
 import select
+import signal
 import socket
 import struct
 import sys
 import time
 
 from protocol import INTERFACES
-from wire import POOL_SIZE, SERVER_IDS, SHARED, SHARED_SIZE, Refused, Side, Wire, pack, unpack
+from wire import KILL, POOL_SIZE, SERVER_IDS, SHARED, SHARED_SIZE, Refused, Side, Wire, pack, unpack
 
 ALLOWED = {
     "wl_compositor", "wl_subcompositor", "wl_shm", "wl_seat", "wl_output", "wl_data_device_manager",
@@ -133,6 +134,7 @@ class Filter:
         self.keyboards = {}    # keyboard: [codes, modifiers]
         self.pressed, self.copying, self.pasting = None, None, False
         self.managers = []
+        self.killed = 0        # when Alt+F4 was pressed
         self.box, self.name, self.fullscreen = box, name, fullscreen
         display = Obj("wl_display", 1, 1)
         self.by_cid, self.by_sid = {1: display}, {1: display}
@@ -638,9 +640,20 @@ class Filter:
             self.timers.remove(t)
             t[1]()
 
+    # --- Alt+F4: the desktop sends this process a signal
+    def end_program(self):
+        """The box kills the program the window is from. A box that doesn't loses the connection."""
+        if self.killed and time.monotonic() - self.killed < 10:
+            raise ConnectionResetError
+        self.killed = time.monotonic()
+        self.client.frame(KILL)
+
     # --- the loop
     def run(self):
         c, s = self.client, self.server
+        wake, pressed = os.pipe()
+        os.set_blocking(pressed, False)
+        signal.signal(signal.SIGUSR1, lambda *_: os.write(pressed, b"!"))
         ready = False  # the box waits until our decoration manager is there
         try:
             while True:
@@ -651,6 +664,7 @@ class Filter:
                     c.watch(poll)
                 s.watch(poll)
                 poll.register(self.others, select.POLLIN)
+                poll.register(wake, select.POLLIN)
                 for fd in self.reading:
                     poll.register(fd, select.POLLIN)
                 for fd in self.writing:
@@ -659,6 +673,9 @@ class Filter:
                 events = dict(poll.poll(wait))
                 if events.get(self.others.fileno()):
                     self.told()
+                if events.get(wake):
+                    os.read(wake, 64)
+                    self.end_program()
                 more = s.ready(events)
                 for m in s.messages():
                     self.event(*m)
@@ -705,6 +722,7 @@ def program(conn, others, path, box, name, fullscreen):
 
 def main():
     path, box, name = sys.argv[1:4]
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)  # only a program's own process does something with it
     new = socket.socket(fileno=0)
     last = None  # who changed the clipboard: a program that empties it and copies again isn't told to stop
     programs, owner, inner, inner_at, main, main_at = {}, None, None, 0, None, 0  # {socket number: socket}

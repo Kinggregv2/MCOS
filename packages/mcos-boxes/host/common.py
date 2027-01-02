@@ -10,10 +10,13 @@ LIB = "/usr/lib/mcos-boxes"
 SCREENS = "/run/mcos-boxes-screens"  # the memory every box shares with the main system, for its windows
 
 AGENT_PORT = 5000    # box: takes the service's requests
-PROXY_PORT = 5001    # internet box: the main system's updates
+PROXY_PORT = 5001    # internet box: Debian's servers, for boxes without internet
+MAIN_PROXY_PORT = 5003  # internet box: the main system's updates
 WINDOWS_PORT = 6000  # main system: the boxes' windows
 EVENTS_PORT = 6001   # main system: "a program was installed", "send this file"
 SOUND_PORT = 6002    # main system: the boxes' sound
+MICROPHONE_PORT = 6003  # main system: what a box may hear
+CAMERA_PORT = 6004      # main system: what a box may see
 
 INTERNET = "internet"
 ID = re.compile(r"[a-z][a-z0-9-]{0,23}")

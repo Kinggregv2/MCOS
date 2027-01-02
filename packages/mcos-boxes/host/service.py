@@ -23,10 +23,12 @@ import threading
 import time
 
 import lockdown
+import selfupdate
+import usb
 import vpnfile
 import wire
 from common import (
-    AGENT_PORT, APP_ID, COLOURS, ID, INTERNET, KINDS, NO_NET, PACKAGE, PICTURE_FILE, PICTURE_SIDE,
+    AGENT_PORT, APP_ID, COLOURS, ID, INTERNET, KINDS, MAIN_PROXY_PORT, NO_NET, PACKAGE, PICTURE_FILE, PICTURE_SIDE,
     PROXY_PORT, SCREENS, SHARE, SOCKET, clean,
 )
 
@@ -38,15 +40,17 @@ APT_PORT = 3142        # the main system's apt
 BOX_APT_PORT = 5002    # apt of boxes without internet
 HOST_CID, ANY_CID = 2, 0xFFFFFFFF
 FILE_LIMIT = 64 << 30
-AGENT = 4       # goes up with the programs inside the boxes (guest/)
-OLDEST = {INTERNET: 4}  # boxes older than this are made again from the newest image; the others may be older:
+AGENT = 5       # goes up with the programs inside the boxes (guest/)
+OLDEST = {INTERNET: 5}  # boxes older than this are made again from the newest image; the others may be older:
 OLDEST_BOX = 3          # what the user installed from .deb files is lost when a box is made again
 BRIDGE = "br-mcos"
 TOR_LIMIT = 25
+UPDATE_EVERY = 20 * 3600
 
 lock = threading.RLock()
 telling = threading.Lock()
 starting = {}      # id: Lock, so two clicks don't start a box twice
+plugging = threading.Lock()
 installing = set()  # ids of boxes without internet that may reach Debian's servers right now
 
 
@@ -395,6 +399,8 @@ def qemu(conf):
            "-device", "virtio-rng-pci", "-device", "virtio-balloon-pci,free-page-reporting=on",
            "-drive", f"file={where}/root.qcow2,if=virtio,format=qcow2,discard=unmap,detect-zeroes=unmap",
            "-device", f"vhost-vsock-pci,guest-cid={conf['cid']}",
+           "-device", "qemu-xhci,id=usb",  # for usb.py
+           "-chardev", f"socket,id=qmp,path={where}/qmp,server=on,wait=off", "-mon", "chardev=qmp,mode=control",
            "-chardev", f"file,id=log,path={where}/console.log", "-serial", "chardev:log",
            "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
     if os.path.exists(f"{where}/home.qcow2"):
@@ -410,9 +416,10 @@ def qemu(conf):
         os.close(fd)
         cmd += ["-object", f"memory-backend-file,id=screen,share=on,mem-path={screen},size={wire.SHARED_SIZE}",
                 "-device", "ivshmem-plain,memdev=screen"]
-    families = "AF_UNIX AF_VSOCK" + (" AF_INET AF_INET6 AF_NETLINK" if own_internet else "")
+    families = "AF_UNIX AF_VSOCK AF_NETLINK" + (" AF_INET AF_INET6" if own_internet else "")
     props = {"User": USER, "Group": USER, "SupplementaryGroups": "kvm", "NoNewPrivileges": "yes",
              "ProtectSystem": "strict", "ProtectHome": "yes", "PrivateTmp": "yes", "ReadWritePaths": f"{where} {screen or ''}".strip(),
+             "TemporaryFileSystem": f"{BOXES}:ro", "BindPaths": where,  # other boxes' disks aren't there
              "InaccessiblePaths": "-/run/user -/run/dbus", "RestrictAddressFamilies": families,
              "ProtectKernelTunables": "yes", "ProtectKernelModules": "yes", "ProtectControlGroups": "yes",
              "RestrictNamespaces": "yes", "LockPersonality": "yes", "CapabilityBoundingSet": "",
@@ -465,6 +472,7 @@ def start_only(box, guard, progress):
                 progress({"text": f"Starting {conf['label']}…"})
             run("systemctl", "reset-failed", unit(box), check=False)
             run(*qemu(conf))
+            plugged.set()
         deadline = time.monotonic() + (90 if os.path.exists("/dev/kvm") else 900)
         while True:
             try:
@@ -479,6 +487,119 @@ def start_only(box, guard, progress):
                     raise Problem(f"{conf['label']} is running, but doesn't answer. Restart it, and if that "
                                   "doesn't help, reset it (its files are kept).") from e
                 time.sleep(0.3)
+
+
+# --- USB devices
+plugged = threading.Event()
+
+
+def usb_devices():
+    """What's plugged in, and which box has it (also while that box is off)."""
+    owners = {u["id"]: c["id"] for c in all_boxes() for u in c.get("usb", [])}
+    return [{"id": d["id"], "name": d["name"], "kind": d["kind"], "box": owners.get(d["id"])} for d in usb.devices()]
+
+
+def usb_match():
+    """Gives the running boxes their devices. Returns what didn't work: {device: why}."""
+    failed = {}
+    with plugging:
+        there = usb.devices()
+        for conf in all_boxes():
+            mine = {u["id"] for u in conf.get("usb", [])}
+            path = f"{folder(conf['id'])}/qmp"
+            if not os.path.exists(path) or not (mine or conf["id"] in usb_match.had) or not running(conf["id"]):
+                continue
+            wanted = [d for d in there if d["id"] in mine and not usb.in_use(d)]
+            try:
+                failed.update(usb.match(path, wanted))
+                (usb_match.had.add if wanted else usb_match.had.discard)(conf["id"])
+            except (OSError, RuntimeError, ValueError) as e:
+                failed.update({d["id"]: str(e) for d in wanted})
+    return failed
+
+
+usb_match.had = set()  # boxes that have a device now
+
+
+def usb_give(which, box):
+    device = next((d for d in usb.devices() if d["id"] == which), None)
+    if box is not None:
+        conf = load(box)
+        if device is None:
+            raise Problem("That device isn't plugged in any more.")
+        if usb.in_use(device):
+            raise Problem(f"The main system is using {device['name']}. Eject it there first, in the file manager.")
+    with lock:
+        for c in all_boxes():
+            kept = [u for u in c.get("usb", []) if u["id"] != which]
+            if c["id"] == box:
+                kept.append({"id": which, "name": device["name"]})
+            if kept != c.get("usb", []):
+                c["usb"] = kept
+                save(c)
+                usb_match.had.add(c["id"])
+    why = usb_match().get(which)
+    if why:
+        print("usb:", why, file=sys.stderr)
+        raise Problem(f"{conf['label']} can't use {device['name']}. Unplug it, plug it in again and turn the box off and on.")
+
+
+def usb_watch():
+    """A device that belongs to a box goes to it whenever it's plugged in, or the box is started."""
+    before = None
+    while True:
+        plugged.wait(2)
+        try:
+            now = sorted(os.listdir(usb.DEVICES)) if os.path.isdir(usb.DEVICES) else []
+            if now != before or plugged.is_set() or usb_watch.again:
+                plugged.clear()
+                before = now
+                failed = usb_match()
+                for which, why in failed.items():
+                    print(f"usb {which}: {why}", file=sys.stderr)
+                usb_watch.again = (usb_watch.again or 5) - 1 if failed else 0  # just plugged in, it may not be ready
+        except Exception as e:  # noqa: BLE001
+            print("usb:", e, file=sys.stderr)
+
+
+usb_watch.again = 0
+
+
+# --- updates nobody has to start
+def dial(host):
+    if not lockdown.enabled():
+        return socket.create_connection((host, 443), 60)
+    s = connect(start(INTERNET), MAIN_PROXY_PORT)
+    s.settimeout(60)
+    return selfupdate.through(s, host)
+
+
+def keep_updated():
+    """Everything in the running boxes, and MC-OS Boxes itself, once a day."""
+    time.sleep(300)
+    while True:
+        for conf in all_boxes():
+            if conf.get("throwaway") or time.time() - conf.get("updated", 0) < UPDATE_EVERY or not running(conf["id"]):
+                continue
+            try:
+                with_packages(conf["id"], {"do": "update", "quiet": True}, None)
+                with lock:
+                    conf = load(conf["id"])
+                    conf["updated"] = int(time.time())
+                    save(conf)
+            except (Problem, OSError, ValueError, EOFError, RuntimeError) as e:
+                print(f"updating {conf['id']}:", e, file=sys.stderr)  # again in an hour
+        stamp = f"{DATA}/looked-for-updates"
+        try:
+            if not os.path.exists(stamp) or time.time() - os.path.getmtime(stamp) > UPDATE_EVERY:
+                files = selfupdate.check(dial, f"{DATA}/update")
+                with open(stamp, "w"):
+                    pass
+                if files:
+                    selfupdate.install(files)
+        except (Problem, OSError, ValueError, KeyError, EOFError, RuntimeError, subprocess.SubprocessError) as e:
+            print("updating MC-OS Boxes:", e, file=sys.stderr)
+        time.sleep(3600)
 
 
 def wait_for_net(conf, progress):
@@ -645,7 +766,7 @@ def handle(req, progress, conn, out):
     if do == "list":
         return {"boxes": [{**c, "running": running(c["id"])} for c in all_boxes() if not c.get("hidden")],
                 "bridges": shown_bridges(),
-                "locked": lockdown.enabled(), "problem": lockdown.problem()}
+                "newest": AGENT, "locked": lockdown.enabled(), "problem": lockdown.problem()}
     if do == "create":
         conf = create(req.get("label"), req.get("colour", "blue"), req.get("net", "normal"), req.get("throwaway"))
         tell_internet()
@@ -671,6 +792,10 @@ def handle(req, progress, conn, out):
             answer = remove_bridge(req.get("bridge"))
         tell_internet()
         return answer
+    if do == "usb":
+        return usb_devices()
+    if do == "usb-give":
+        return usb_give(str(req.get("device")), box)
     if do == "start":
         return start(box, progress)["id"]
     if do == "stop":
@@ -792,9 +917,9 @@ def splice(a, b):
     b.close()
 
 
-def to_proxy(conn):
+def to_proxy(conn, port=PROXY_PORT):
     try:
-        out = connect(start(INTERNET), PROXY_PORT)
+        out = connect(start(INTERNET), port)
         out.settimeout(None)
     except (Problem, OSError, RuntimeError):
         conn.close()
@@ -862,11 +987,12 @@ def main():
     apt = socket.socket()
     apt.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     apt.bind(("127.0.0.1", APT_PORT))
-    listen(apt, lambda conn, _: to_proxy(conn) if lockdown.enabled() else conn.close())
+    listen(apt, lambda conn, _: to_proxy(conn, MAIN_PROXY_PORT) if lockdown.enabled() else conn.close())
     boxes = socket.socket(socket.AF_VSOCK)
     boxes.bind((ANY_CID, BOX_APT_PORT))
     listen(boxes, box_apt)
-    threading.Thread(target=keep_clock, daemon=True).start()
+    for job in (keep_clock, usb_watch, keep_updated):
+        threading.Thread(target=job, daemon=True).start()
 
     if os.path.exists(SOCKET):
         os.unlink(SOCKET)

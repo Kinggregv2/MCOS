@@ -36,7 +36,9 @@ app=$(mcos-boxes apps personal | awk '/galculator/ {print $1; exit}')
 check "MC-OS Boxes runs in the desktop" wait_for 60 pgrep -f mcos-boxes/session.py
 check "it's in the menu" wait_for 60 sh -c 'grep -l -r galculator /home/mcos/.local/share/applications'
 user mcos-boxes launch personal "$app" >/tmp/launch 2>&1 &
-check "its window opens" wait_for 60 sh -c "pgrep -af 'w[l]filter.py' | grep -q personal"
+windows() { user gdbus call --session --dest org.kde.KWin --object-path /WindowsRunner --method org.kde.krunner1.Match "$1"; }
+window_of() { windows "$1" | tee /tmp/w | grep -i "$1"; }
+t=$SECONDS; check "its window is on the desktop" wait_for 180 window_of galculator; echo "MCOS-TEST: took $((SECONDS - t)) s: $(cut -c1-300 /tmp/w)"
 sleep 10; echo "MCOS-TEST: PICTURE box-window"; sleep 15
 check "updates are counted for MC-OS Update" wait_for 420 test -s /run/mcos-boxes/updates
 echo "MCOS-TEST: $(cat /run/mcos-boxes/updates) updates; time zone $(readlink /etc/localtime)"

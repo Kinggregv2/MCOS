@@ -475,7 +475,7 @@ def start_only(box, guard, progress):
             run("systemctl", "reset-failed", unit(box), check=False)
             run(*qemu(conf))
             plugged.set()
-        deadline = time.monotonic() + (90 if os.path.exists("/dev/kvm") else 900)
+        deadline = time.monotonic() + (240 if os.path.exists("/dev/kvm") else 900)
         while True:
             try:
                 call(conf, {"do": "setup", "id": box, "name": conf["label"], "zone": zone(),

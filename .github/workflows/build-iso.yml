@@ -47,6 +47,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Download MC-Browser
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p mcos-repo
+          gh release download -R Kinggregv2/MC-Browser --pattern "*.$ARCH.rpm" -D mcos-repo --clobber
+          ls -l mcos-repo/mcbrowser-*.rpm
+
       - name: Download MCOS Store
         env:
           GH_TOKEN: ${{ github.token }}

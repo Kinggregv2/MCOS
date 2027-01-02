@@ -217,6 +217,7 @@ start update 'MCOS-TEST: idle' 1500
 has update 'MCOS-TEST: power button: primaryActions=3 systemFavorites=shutdown' || { echo "::error::the start menu's power button isn't MC OS's"; exit 1; }
 { [[ ${MCOS_CURRENT:-} ]] || has update 'MCOS-TEST: erase=checked'; } &&
     ! has update 'MCOS-TEST: erase=(home|Trash|not .*)|MCOS-TEST: erase=no (path|TRIM)' || { echo "::error::deleted files aren't overwritten"; exit 1; }
+[[ ${MCOS_CURRENT:-} ]] || has update 'browser: mcbrowser.desktop video: .*(vlc|VLC)' || { echo "::error::MC-Browser or VLC isn't the default"; exit 1; }
 has update 'MCOS-TEST: x11=ok' || { echo "::error::programs made for X11 don't start"; exit 1; }
 expect update 'version=2 desktop=yes try=off back=no'
 if [[ $system == debian ]]; then

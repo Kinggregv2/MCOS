@@ -85,7 +85,8 @@
 		<ignore name="plasma-welcome"/>  <!-- KDE's Welcome Center: not wanted -->
 		<ignore name="plasma-welcome-fedora"/>
 
-		<package name="firefox"/>  <!-- a web browser; MC-Browser is in the MCOS Store -->
+		<package name="mcbrowser"/>  <!-- MC-Browser, the web browser (its GitHub release) -->
+		<package name="firefox"/>    <!-- a second one, for who wants it -->
 		<!-- Internet: no email/PIM -->
 		<ignore name="kmail"/>
 		<ignore name="kontact"/>

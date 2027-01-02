@@ -33,8 +33,8 @@ rebuild_with_patch dolphin mcos-secure-delete.patch
 # MC-OS's own programs and settings as one package (also published for MC-OS Update)
 .github/build-mcos-core.sh
 
-# (mcos-repo/ also holds the MCOS Store, downloaded from its latest GitHub release by the workflow;
-# everything else is installed from it)
+# (mcos-repo/ also holds the MCOS Store and MC-Browser, downloaded from their latest GitHub releases by the
+# workflow; everything else is installed from the Store)
 if compgen -G 'mcos-repo/mcos-store-*.rpm' >/dev/null; then
     sed -i 's|^\(\s*\)<!-- MCOSSTORE:.*-->$|\1<package name="mcos-store"/>  <!-- the MCOS Store -->|' teams/mcos.xml
 fi

@@ -36,7 +36,7 @@ audio/webm=org.videolan.VLC.desktop;vlc.desktop;
 application/ogg=org.videolan.VLC.desktop;vlc.desktop;
 audio/x-mpegurl=org.videolan.VLC.desktop;vlc.desktop;
 application/vnd.apple.mpegurl=org.videolan.VLC.desktop;vlc.desktop;
-# the web browser: MC-Browser once it's installed from the Store, else Firefox
+# the web browser: MC-Browser
 text/html=mcbrowser.desktop;firefox-esr.desktop;org.mozilla.firefox.desktop;firefox.desktop;
 application/xhtml+xml=mcbrowser.desktop;firefox-esr.desktop;org.mozilla.firefox.desktop;firefox.desktop;
 x-scheme-handler/http=mcbrowser.desktop;firefox-esr.desktop;org.mozilla.firefox.desktop;firefox.desktop;

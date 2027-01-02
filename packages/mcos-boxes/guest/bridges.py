@@ -89,6 +89,12 @@ def run(*cmd, **kw):
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
 
 
+def restart(*unit):
+    """However often: with a few bridges made one after the other, systemd would say "too often" and leave it off."""
+    run("systemctl", "reset-failed", unit[-1])
+    must("systemctl", "restart", *unit)
+
+
 def must(*cmd, **kw):
     r = run(*cmd, **kw)
     if r.returncode:
@@ -144,7 +150,7 @@ def apply(trunk, bridges):
             f.write("\n".join(["bind-dynamic", "interface=mbin*", "interface=mbtor*", "interface=mbvpn*",
                                "no-dhcp-interface=lo",
                                "dhcp-authoritative", *ranges, ""]))
-        must("systemctl", "restart", "dnsmasq.service")
+        restart("dnsmasq.service")
         tors = {int(b["number"]) for b in bridges if b["kind"] == "tor"}
         for path in glob.glob(f"{TOR_CONF}/b*"):  # a new bridge with the same number starts from nothing
             name = os.path.basename(path)
@@ -359,7 +365,7 @@ def use(number, share):
                       "AutomapHostsOnResolve 1", "VirtualAddrNetworkIPv4 10.192.0.0/10", "ClientUseIPv6 0",
                       *([f"ExitNodes {','.join(share)}"] if share else [])])
     if not active(name):
-        must("systemctl", "restart", "--no-block", f"tor@{name}")
+        restart("--no-block", f"tor@{name}")
         return
     try:
         with Control(name) as c:
@@ -378,7 +384,7 @@ def use(number, share):
                         pass  # it was closed already
     except (OSError, RuntimeError) as e:  # still starting: it reads the new list from its file
         print("tor:", e, file=sys.stderr)
-        must("systemctl", "restart", "--no-block", f"tor@{name}")
+        restart("--no-block", f"tor@{name}")
 
 
 def load(name, other):

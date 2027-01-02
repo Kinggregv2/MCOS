@@ -429,8 +429,8 @@ def qemu(conf):
     out = ["systemd-run", "--quiet", "--collect", "--service-type=exec", f"--unit={unit(box)}"]
     for k, v in props.items():
         out += ["-p", f"{k}={v}"]
-    if screen:
-        out += ["-p", f"ExecStopPost=+/bin/rm -f {screen}"]
+    if screen:  # (seen from the box's process, the file is a mount and can't go away)
+        out += ["-p", f"ExecStopPost=+/usr/bin/nsenter -t 1 -m /bin/rm -f {screen}"]
     return out + ["--"] + cmd + net
 
 

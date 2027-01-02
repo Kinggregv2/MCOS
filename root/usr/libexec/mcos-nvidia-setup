@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # MC-OS: on first boot, if an NVIDIA GPU is present, install the NVIDIA driver
-# (Fedora: RPM Fusion, Debian: NVIDIA's own packages). Runs until it succeeds once; the result is kept in $STATE.
+# (Fedora: RPM Fusion, Debian: CachyOS's packages, see packages/nvidia). Runs until it succeeds once; the result is kept in $STATE.
 set -uo pipefail
 . /usr/libexec/mcos-base
 

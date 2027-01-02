@@ -1,5 +1,6 @@
 Explanation: MC-OS: Debian stable, with the newest kernel, firmware, graphics drivers
 Explanation: from Debian's own backports, updated like everything else.
-Package: src:linux src:linux-signed-amd64 src:linux-signed-arm64 src:linux-base src:firmware-nonfree src:firmware-sof src:mesa src:libdrm src:wireless-regdb
+Explanation: (:any = the 32-bit libraries too; a different version of them can't be installed)
+Package: src:linux src:linux-signed-amd64 src:linux-signed-arm64 src:linux-base src:firmware-nonfree src:firmware-sof src:mesa:any src:libdrm:any src:wireless-regdb
 Pin: release n=trixie-backports
 Pin-Priority: 500

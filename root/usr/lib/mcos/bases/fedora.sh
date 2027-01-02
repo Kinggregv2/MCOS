@@ -10,8 +10,9 @@ base_file_version() { rpm -qp --qf '%{VERSION}-%{RELEASE}' -- "$1" 2>/dev/null; 
 base_count() { dnf -q check-upgrade --refresh 2>/dev/null | grep -c '^[^ ]'; }
 
 # Dolphin comes from MC-OS's core release instead (patched: Delete erases for good,
-# packages/dolphin/); --skip-broken: an add-on needing a newer Dolphin waits for it
-_dnf_upgrade=(dnf -y upgrade --refresh --skip-broken --exclude=dolphin --exclude=dolphin-libs)
+# packages/dolphin/); an add-on needing a newer Dolphin waits for it (dnf skips those by itself,
+# and its "upgrade" has no --skip-broken)
+_dnf_upgrade=(dnf -y upgrade --refresh --exclude=dolphin --exclude=dolphin-libs)
 base_download() { "${_dnf_upgrade[@]}" --downloadonly; }
 base_update() { "${_dnf_upgrade[@]}"; }
 base_install() { dnf -y install "$@"; }

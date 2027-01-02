@@ -6,14 +6,14 @@
 # Debian's newest kernel and that every library finds everything it needs.
 set -euo pipefail
 deb=$(realpath "$1")
-export DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 name=$(dpkg-deb -f "$deb" Package)
 driver=$(dpkg-deb -f "$deb" Version); driver=${driver%-*}
 bad=0; fail() { echo "FAILED: $*"; bad=1; }
 
 dpkg --add-architecture i386
 apt-get -qq update
-apt-get -y -qq install linux-image-amd64 linux-headers-amd64 >/dev/null
+apt-get -y -qq install initramfs-tools linux-image-amd64 linux-headers-amd64 >/dev/null
 # a computer with Debian's own parts of the driver: they have to make room
 apt-get -y -qq --no-install-recommends install libnvidia-egl-wayland1 >/dev/null
 kernel=$(dpkg-query -W -f '${Package}\n' 'linux-image-[0-9]*' | sort -V | tail -n1); kernel=${kernel#linux-image-}

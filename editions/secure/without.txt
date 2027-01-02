@@ -22,3 +22,5 @@ plasma-nm
 wpasupplicant
 wireless-regdb
 iw
+ipp-usb
+dnsmasq-base

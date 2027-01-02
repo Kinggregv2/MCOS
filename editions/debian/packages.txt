@@ -1,4 +1,5 @@
 # What MC-OS on Debian is made of (besides Debian's own minimal system). One per line.
+# Recommended packages aren't installed by themselves: what hardware or files need must be named.
 
 # --- kernel and drivers (kernel, firmware and Mesa from backports: root/etc/apt/preferences.d/mcos)
 linux-image-@ARCH@
@@ -15,6 +16,9 @@ firmware-atheros
 firmware-ath9k-htc
 firmware-brcm80211
 firmware-mediatek
+firmware-cirrus
+firmware-intel-misc
+firmware-ti-connectivity
 firmware-libertas
 firmware-marvell-prestera
 firmware-bnx2
@@ -89,24 +93,34 @@ sddm-theme-breeze
 bluedevil
 powerdevil
 power-profiles-daemon
+switcheroo-control
+iio-sensor-proxy
 kscreen
 kio-extras
 kde-spectacle
 kinfocenter
 print-manager
 cups
+ipp-usb
 system-config-printer-common
 gwenview
 okular
 konsole
 dolphin
 dolphin-plugins
+exfatprogs
+ntfs-3g
+libmtp-runtime
 ark
 unzip
+zip
+bzip2
 7zip
 unrar-free
 ffmpegthumbs
 kdegraphics-thumbnailers
+qt6-image-formats-plugins
+librsvg2-common
 xdg-desktop-portal-kde
 xdg-user-dirs
 flatpak
@@ -125,8 +139,13 @@ pipewire-audio
 pipewire-jack
 pulseaudio-utils
 wireplumber
+rtkit
+alsa-utils
+alsa-ucm-conf
+alsa-topology-conf
 bluez
 network-manager
+dnsmasq-base
 network-manager-openvpn
 wpasupplicant
 wireless-regdb
@@ -142,6 +161,7 @@ python3-pyqt6
 python3-pil
 libnotify-bin
 fwupd
+fwupd-@ARCH@-signed
 podman
 crun
 uidmap

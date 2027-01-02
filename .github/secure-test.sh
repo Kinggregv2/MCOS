@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 # After install-test.sh (with KEEP_DISK=DIR): is the installed Secure MC OS really cut off from the
 # internet, and do programs run in boxes? The test's part is put on the virtual drive from outside
-# (its password is "mcos-test") and reports on the serial port.
+# (its password is "mcos-test") and reports on a second serial port.
 # Usage: MCOS_TEST_IOMMU=1 secure-test.sh <disk-dir> <out-dir>
 set -euo pipefail
 disk=$(realpath "$1") out=$2
@@ -12,7 +12,7 @@ work=$(mktemp -d)
 cat >"$work/step" <<'S'
 #!/bin/bash
 # runs inside, as root
-exec >/dev/ttyS0 2>&1
+exec >/dev/ttyS1 2>&1  # its own line out: the login prompt resets the first one
 ok() { echo "MCOS-TEST: PASS  $1"; }; bad() { echo "MCOS-TEST: FAIL  $1"; }
 check() { local w=$1; shift; if "$@" >/tmp/c 2>&1; then ok "$w"; else bad "$w: $(tail -c 300 /tmp/c | tr '\n' ' ')"; fi; }
 refuse() { local w=$1; shift; if "$@" >/tmp/c 2>&1; then bad "$w: $(tail -c 300 /tmp/c | tr '\n' ' ')"; else ok "$w"; fi; }
@@ -63,9 +63,9 @@ sudo mkdir -p "$mnt/etc/systemd/system/graphical.target.wants"
 sudo ln -sf /etc/systemd/system/mcos-test.service "$mnt/etc/systemd/system/graphical.target.wants/"
 sudo umount "$mnt"; sudo cryptsetup close mcos-test-disk; sudo qemu-nbd -d /dev/nbd0 >/dev/null; sleep 1
 
-log=$out/secure-serial.log
+log=$out/secure-serial.log report=$out/secure-report.log
 sudo "${machine[@]}" -drive if=pflash,format=raw,file="$disk/vars.fd" -drive file="$disk/disk.qcow2",if=virtio,format=qcow2 \
-    "${nic[@]}" -serial "file:$log" -qmp "unix:$work/qmp.sock,server,nowait" -pidfile "$work/qemu.pid" &
+    "${nic[@]}" -serial "file:$log" -serial "file:$report" -qmp "unix:$work/qmp.sock,server,nowait" -pidfile "$work/qemu.pid" &
 qpid=$!
 qmp() { { echo '{"execute":"qmp_capabilities"}'; cat; } | sudo timeout 20 socat - "UNIX-CONNECT:$work/qmp.sock" >/dev/null 2>&1 || true; }
 shot() {
@@ -75,7 +75,7 @@ shot() {
 unlocked= t=0 shown=
 while kill -0 $qpid 2>/dev/null; do
     sleep 3; t=$((t + 3))
-    sudo cat "$log" 2>/dev/null | tr -d '\r' >"$work/plain" || true
+    sudo cat "$log" "$report" 2>/dev/null | tr -d '\r' >"$work/plain" || true
     if [[ ! $unlocked ]] && grep -a -q 'Please unlock disk' "$work/plain"; then
         sleep 3; unlocked=1
         for c in m c o s minus t e s t ret; do echo "{\"execute\":\"human-monitor-command\",\"arguments\":{\"command-line\":\"sendkey $c\"}}"; done | qmp
@@ -85,9 +85,10 @@ while kill -0 $qpid 2>/dev/null; do
     done
     (( t < 2400 * slow )) || { shot too-long; echo "::error::It didn't finish"; sudo kill "$(sudo cat "$work/qemu.pid")"; break; }
 done
-sudo chown "$USER" "$log"
-tr -d '\r' <"$log" | grep -a -oE 'MCOS-(TEST|LOG): .*' | cut -c1-420
+sudo chown "$USER" "$log" "$report"
+grep -a -q ALL-DONE "$report" || { echo "--- the end of its start"; tail -n 60 "$log" | cut -c1-300; }
+tr -d '\r' <"$report" | grep -a -oE 'MCOS-(TEST|LOG): .*' | cut -c1-420 || true
 for p in "$out"/{first-start,box-window,too-long}.png; do
     [[ ! -e $p ]] || { convert "$p" -quality 55 "$work/p.jpg"; echo "PICTURE $(basename "$p") $(base64 -w0 "$work/p.jpg")"; }
 done
-grep -a -q 'MCOS-TEST: ALL-DONE' "$log" && ! grep -a -q 'MCOS-TEST: FAIL' "$log"
+grep -a -q 'MCOS-TEST: ALL-DONE' "$report" && ! grep -a -q 'MCOS-TEST: FAIL' "$report"

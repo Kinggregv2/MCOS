@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write # publishing the ISO
+  actions: read # its own earlier ISO
 
 concurrency:
   group: build-secure-${{ github.ref }}
@@ -22,8 +23,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # a change to the tests only: on a branch, the ISO made from the same files is tested again
+      - name: Is this ISO there already?
+        id: made
+        run: |
+          key=mc-os-secure-iso-${{ hashFiles('editions/**', 'root/**', 'packages/mcos-boxes/**', 'packages/mcos-erase/**') }}
+          echo "name=${key:0:40}" >>"$GITHUB_OUTPUT"
+          [ "$GITHUB_REF" = refs/heads/main ] || gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=${key:0:40}" \
+            --jq '[.artifacts[] | select(.expired | not)][0] | select(. != null) | "run=\(.workflow_run.id)"' >>"$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.made.outputs.run
+        with: {name: "${{ steps.made.outputs.name }}", path: out, run-id: "${{ steps.made.outputs.run }}", github-token: "${{ github.token }}"}
+
       # the newest releases: MC-OS Boxes (made and tested by boxes.yml), MC-OS's Dolphin (build-debian.yml)
       - name: Download MC-OS's packages
+        if: "!steps.made.outputs.run"
         run: |
           newest() { gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name | startswith(\"$1\"))][0].tag_name"; }
           boxes=$(newest boxes-) core=$(newest core-debian-); echo "$boxes $core"
@@ -34,6 +49,7 @@ jobs:
           ls -l mcos-repo
       # the program itself as it is here; its big picture of a box's drive comes from the release
       - name: Pack this version of MC-OS Boxes
+        if: "!steps.made.outputs.run"
         run: |
           sudo docker run --rm -v "$PWD:/src" debian:trixie bash -c "apt-get update -qq; apt-get install -y -qq python3 \
             libwayland-dev wayland-protocols >/dev/null; rm /src/mcos-repo/mcos-boxes_*.deb; /src/packages/mcos-boxes/build-debs.sh /src/mcos-repo"
@@ -45,6 +61,7 @@ jobs:
           df -h /
 
       - name: Build the ISO in a Debian container
+        if: "!steps.made.outputs.run"
         run: |
           mkdir -p out work
           sudo docker run --rm --privileged -e WORK=/work -e MCOS_EDITION=secure -v "$PWD/work:/work" -v "$PWD":/src -w /src \
@@ -52,7 +69,8 @@ jobs:
           sudo chown -R "$USER" out mcos-repo
           ls -lh out
       - uses: actions/upload-artifact@v4
-        with: {name: mc-os-secure-iso, path: out/*.iso, compression-level: 0, retention-days: 30}
+        if: "!steps.made.outputs.run"
+        with: {name: "${{ steps.made.outputs.name }}", path: out/*.iso, compression-level: 0, retention-days: 30}
 
       - name: Install test (MC OS Setup into QEMU, then start the installed system)
         run: |

@@ -1,0 +1,25 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC-OS: sets the time zone from the internet, once, when Setup had no internet to do it
+# (mcos-timezone.service tries until the computer is online). Picking one in Settings stays.
+import json
+import os
+import subprocess
+import sys
+import urllib.request
+
+TODO = "/var/lib/mcos/guess-timezone"
+
+if not os.path.realpath("/etc/localtime").endswith("/UTC"):  # someone picked one already
+    os.unlink(TODO)
+    sys.exit(0)
+try:
+    with urllib.request.urlopen("https://geoip.fedoraproject.org/city", timeout=10) as r:
+        zone = json.load(r).get("time_zone") or ""
+except (OSError, ValueError) as e:
+    sys.exit(f"not online yet: {e}")
+if not zone or ".." in zone or not os.path.isfile("/usr/share/zoneinfo/" + zone):
+    sys.exit(f"no time zone found: {zone!r}")
+subprocess.run(["timedatectl", "set-timezone", zone], check=True)
+os.unlink(TODO)
+print("time zone:", zone)

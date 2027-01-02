@@ -62,25 +62,15 @@ jobs:
       # the MC-OS apps' newest releases; MC-OS Update keeps them up to date from there
       - name: Download the MC-OS apps
         run: |
-          mkdir -p mcos-repo atlauncher
+          mkdir -p mcos-repo
           get() {  # get REPO PATTERN: an app without a .deb yet is left out, with a warning
             gh release download -R "$1" --pattern "$2" -D mcos-repo --clobber ||
               echo "::warning::$1 has no $2 in its newest release: this ISO goes without it"
           }
-          get MCOperatingSystem/Audio-nodes 'audionodes_*_amd64.deb'
-          get MCOperatingSystem/MC-launcher '*_amd64.deb'
-          get MCOperatingSystem/MCOS-server 'mcos-server_*.deb'
-          get MCOperatingSystem/MCshare 'mc-share_*_amd64.deb'
           get Kinggregv2/MCOS-store 'mcos-store_*.deb'
           get Kinggregv2/MC-Browser '*amd64.deb'
-          curl -fsSL -o mcos-repo/discord.deb 'https://discord.com/api/download?platform=linux&format=deb' ||
-            { rm -f mcos-repo/discord.deb; echo "::warning::Couldn't download Discord"; }
-          gh release download -R ATLauncher/ATLauncher --pattern '*.jar' -D atlauncher --clobber ||
-            echo "::warning::Couldn't download ATLauncher"
-          for f in atlauncher.png atlauncher.svg; do
-            curl -fsSL -o "atlauncher/$f" "https://raw.githubusercontent.com/ATLauncher/ATLauncher/master/packaging/aur/atlauncher/$f" || true
-          done
-          ls -l mcos-repo atlauncher
+          ls mcos-repo/*rowser*amd64.deb  # the default browser: no ISO without it
+          ls -l mcos-repo
 
       - name: Free disk space
         run: |
@@ -129,3 +119,10 @@ jobs:
         run: |
           gh release create "core-debian-$(date -u +%Y%m%d.%H%M)" own/*.deb --latest=false --target "$GITHUB_SHA" \
             --title "MC-OS's own programs (Debian)" --notes "MC-OS Update installs these by itself."
+
+      # for everyone, without signing in; MCOS Media Writer downloads it from there
+      - name: Publish the ISO
+        if: github.ref == 'refs/heads/main'
+        run: |
+          rm -rf disk
+          .github/publish-iso.sh debian x86_64 out/*.iso "MC OS (Debian)"

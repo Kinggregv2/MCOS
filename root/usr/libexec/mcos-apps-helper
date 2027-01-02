@@ -66,6 +66,9 @@ for app in "$@"; do
                 fi
             done
             retry base_install "${pkgs[@]}" ;;
+        gimp)
+            stage "Installing GIMP…"
+            retry base_install gimp ;;
         discord)
             stage "Installing Discord…"
             retry base_install discord ;;

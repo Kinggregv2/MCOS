@@ -41,12 +41,10 @@ cat >>/etc/xdg/kdeglobals <<'K'
 [General]
 AccentColor=74,158,47
 accentColorFromWallpaper=false
-BrowserApplication=mcbrowser.desktop
 
 [KDE Control Module Restrictions]
 kcm_users=false
 K
-[ -f /usr/share/applications/mcbrowser.desktop ] || sed -i '/^BrowserApplication=mcbrowser/d' /etc/xdg/kdeglobals
 for d in /usr/share/plasma/look-and-feel/*/contents/defaults; do
     [ -f "$d" ] || continue
     if grep -q '^\[Wallpaper\]' "$d"; then
@@ -65,10 +63,16 @@ wall=$(ls /usr/share/wallpapers/MCOS/contents/images/*.png 2>/dev/null | sort -V
 plymouth-set-default-theme mcos
 
 /usr/libexec/mcos-branding
+printf 'MC OS \\n \\l\n\n' >/etc/issue; echo 'MC OS' >/etc/issue.net; rm -f /etc/motd
+echo "Pictures named after Debian (mcos-branding put MC OS's logo in them):"
+find /usr/share/icons /usr/share/pixmaps /usr/share/images /usr/share/plymouth /usr/share/wallpapers /usr/share/sddm /usr/share/plasma \
+    /usr/share/desktop-base -iregex '.*\(debian\|swirl\|distributor\|vendor\|ceratopsian\).*' \( -type f -o -type l \) 2>/dev/null || true  # (not all of these folders are there)
+
+. /usr/lib/mcos/new-system.sh
 
 # --- services
 systemctl enable NetworkManager.service bluetooth.service cups.socket fstrim.timer mcos-nvidia-setup.service \
-    mcos-update-recover.service mcos-update-good.service
+    mcos-update-recover.service mcos-update-good.service mcos-timezone.service
 # NetworkManager looks after the network; tor only runs for sandboxed apps that ask for it
 systemctl disable systemd-networkd.service systemd-networkd-wait-online.service networking.service 2>/dev/null || true
 # (rewrites GRUB's file at every start; the count of starts after an update lives there)

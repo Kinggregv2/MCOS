@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Packs MC-OS's own files (root/) as mcos-core.deb, and ATLauncher (its official .jar, in
-# atlauncher/) as a .deb, into mcos-repo/. MC-OS Update brings mcos-core's new versions.
+# Packs MC-OS's own files (root/) as mcos-core.deb, into mcos-repo/. MC-OS Update brings its new
+# versions.
 set -euo pipefail
 here=editions/debian
 mkdir -p mcos-repo
@@ -20,6 +20,8 @@ done < <(find root/usr/bin root/usr/libexec root/usr/lib/mcos $here/root -type f
 version=${MCOS_CORE_VERSION:-$(date -u +%Y%m%d.%H%M)}-1
 top=$(mktemp -d)
 cp -a root/usr "$top/"
+apt-get install -y -qq --no-install-recommends gcc libc6-dev linux-libc-dev >/dev/null
+gcc -O2 -Wall -shared -fPIC -o "$top/usr/lib/mcos/libmcos-erase.so" packages/mcos-erase/mcos-erase.c
 mkdir -p "$top/etc/xdg/autostart" "$top/DEBIAN"
 cp -a root/etc/xdg/autostart/mcos-*.desktop "$top/etc/xdg/autostart/"
 cp -a root/etc/xdg/mimeapps.list "$top/etc/xdg/"
@@ -56,7 +58,7 @@ cat >"$top/DEBIAN/postinst" <<'POST'
 update-mime-database /usr/share/mime >/dev/null 2>&1 || :
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || :
 systemctl --global enable mcos-minecraft-updater.service >/dev/null 2>&1 || :
-systemctl enable mcos-update-recover.service mcos-update-good.service >/dev/null 2>&1 || :
+systemctl enable mcos-update-recover.service mcos-update-good.service mcos-timezone.service >/dev/null 2>&1 || :
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
     # faster downloads: now, not at next start
@@ -69,32 +71,3 @@ POST
 chmod 755 "$top/DEBIAN/postinst"
 rm -f mcos-repo/mcos-core_*.deb
 dpkg-deb --root-owner-group -Zxz --build "$top" "mcos-repo/mcos-core_${version}_$arch.deb"
-
-jar=$(ls atlauncher/*.jar 2>/dev/null | head -n1 || true)
-if [[ -z $jar ]]; then
-    echo "ATLauncher: no .jar downloaded; MC OS Setup will only offer the MC OS launcher"
-    exit 0
-fi
-v=$(basename "$jar" .jar); v=${v#ATLauncher-}; v=${v//-/.}
-[[ $v =~ ^[0-9.]+$ ]] || v=0
-top=$(mktemp -d)
-install -Dm644 "$jar" "$top/usr/share/atlauncher/ATLauncher.jar"
-install -Dm755 packages/atlauncher/atlauncher "$top/usr/bin/atlauncher"
-install -Dm644 packages/atlauncher/atlauncher.desktop "$top/usr/share/applications/atlauncher.desktop"
-[[ -f atlauncher/atlauncher.png ]] && install -Dm644 atlauncher/atlauncher.png "$top/usr/share/icons/hicolor/256x256/apps/atlauncher.png"
-[[ -f atlauncher/atlauncher.svg ]] && install -Dm644 atlauncher/atlauncher.svg "$top/usr/share/icons/hicolor/scalable/apps/atlauncher.svg"
-mkdir -p "$top/DEBIAN"
-cat >"$top/DEBIAN/control" <<CONTROL
-Package: atlauncher
-Version: $v-1mcos
-Architecture: all
-Maintainer: MC-OS <mcos@users.noreply.github.com>
-Section: games
-Priority: optional
-Homepage: https://github.com/ATLauncher/ATLauncher
-Depends: openjdk-25-jre | java21-runtime | java17-runtime
-Description: Minecraft launcher with ready-made modpacks
- ATLauncher's official build, as offered by MC OS Setup.
-CONTROL
-rm -f mcos-repo/atlauncher_*.deb
-dpkg-deb --root-owner-group --build "$top" "mcos-repo/atlauncher_$v-1mcos_all.deb"

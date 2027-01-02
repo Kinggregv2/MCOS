@@ -1,6 +1,5 @@
 #!/usr/bin/python3
-# MC-OS Apps: pick optional apps to install. Shown once after the first login,
-# and always available from the app menu. Nothing here is on the ISO: each app is
+# MC-OS Apps: pick optional apps to install, from the app menu. Nothing here is on the ISO: each app is
 # downloaded only when picked.
 
 import glob
@@ -24,6 +23,7 @@ DONE_MARKER = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser(
 APPS = {
     "libreoffice": ("LibreOffice", "Documents, spreadsheets and presentations", ("package", "libreoffice-writer")),
     "langpacks":   ("Language packs", "MC-OS in your own language", ("package", "kde-l10n")),
+    "gimp":        ("GIMP", "Edit photos and pictures", ("package", "gimp")),
     "discord":     ("Discord", "Chat with friends", ("package", "discord")),
     "steam":       ("Steam", "Games store and launcher", ("flatpak", "com.valvesoftware.Steam")),
     "blender":     ("Blender", "3D modelling and animation", ("flatpak", "org.blender.Blender")),
@@ -34,7 +34,7 @@ APPS = {
 # Ticking a group ticks all of its apps.
 GROUPS = [
     ("Games", "Discord and Steam", ["discord", "steam"]),
-    ("Art", "Blender and the ArtCraft launcher", ["blender", "artcraft"]),
+    ("Art", "GIMP, Blender and the ArtCraft launcher", ["gimp", "blender", "artcraft"]),
     ("Security", "KeePassXC password manager", ["keepassxc"]),
 ]
 OTHER = ["libreoffice", "langpacks"]
@@ -43,7 +43,7 @@ OTHER = ["libreoffice", "langpacks"]
 if os.uname().machine != "x86_64":
     for _id in ("discord", "steam", "artcraft"):
         del APPS[_id]
-    GROUPS = [("Art", "Blender", ["blender"]), ("Security", "KeePassXC password manager", ["keepassxc"])]
+    GROUPS = [("Art", "GIMP and Blender", ["gimp", "blender"]), ("Security", "KeePassXC password manager", ["keepassxc"])]
 
 # No package for this system (ArtCraft on Debian), or nothing to add (Debian's KDE has every language)
 if not glob.glob("/usr/share/mcos/packages/artcraft-launcher-*"):

@@ -47,62 +47,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Audio Nodes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p mcos-repo
-          gh release download -R MCOperatingSystem/Audio-nodes --pattern "audionodes-*.$ARCH.rpm" -D mcos-repo --clobber
-          ls -l mcos-repo/*.rpm
-
       - name: Download MC-Browser
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p mcos-repo
-          if gh release download -R Kinggregv2/MC-Browser --pattern "*.$ARCH.rpm" -D mcos-repo --clobber; then
-            ls -l mcos-repo/*.rpm
-          else
-            echo "::warning::MC-Browser has no GitHub release with an .$ARCH.rpm yet: this ISO has no web browser"
-          fi
-
-      - name: Download MC OS Launcher
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p mcos-repo
-          if gh release download -R MCOperatingSystem/MC-launcher --pattern "*.$ARCH.rpm" --pattern "*.noarch.rpm" -D mcos-repo --clobber; then
-            ls -l mcos-repo/*.rpm
-          else
-            echo "::warning::MC OS Launcher has no GitHub release with an .rpm yet: the Minecraft session opens Prism Launcher instead"
-          fi
-
-      - name: Download ATLauncher
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # MC OS Setup lets the player pick ATLauncher instead of the MC OS launcher
-          mkdir -p atlauncher
-          if gh release download -R ATLauncher/ATLauncher --pattern '*.jar' -D atlauncher --clobber; then
-            for f in atlauncher.png atlauncher.svg; do
-              curl -fsSL -o "atlauncher/$f" "https://raw.githubusercontent.com/ATLauncher/ATLauncher/master/packaging/aur/atlauncher/$f" || true
-            done
-            ls -l atlauncher
-          else
-            echo "::warning::Couldn't download ATLauncher: MC OS Setup only offers the MC OS launcher"
-          fi
-
-      - name: Download MC OS Server
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # the "Run Minecraft server" app (MCOperatingSystem/MCOS-server); it gets playit.gg itself
-          mkdir -p mcos-repo
-          if gh release download -R MCOperatingSystem/MCOS-server --pattern "mcos-server-*.$ARCH.rpm" --pattern "mcos-server-*.noarch.rpm" -D mcos-repo --clobber; then
-            ls -l mcos-repo/mcos-server-*.rpm
-          else
-            echo "::warning::MC OS Server has no GitHub release with an .rpm yet: this ISO has no server app"
-          fi
+          gh release download -R Kinggregv2/MC-Browser --pattern "*.$ARCH.rpm" -D mcos-repo --clobber
+          ls -l mcos-repo/mcbrowser-*.rpm
 
       - name: Download MCOS Store
         env:
@@ -113,17 +64,6 @@ jobs:
             ls -l mcos-repo/*.rpm
           else
             echo "::warning::MCOS Store has no GitHub release with an .rpm yet: this ISO has no store"
-          fi
-
-      - name: Download MC Share
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p mcos-repo
-          if gh release download -R MCOperatingSystem/MCshare --pattern "mc-share-*.$ARCH.rpm" --pattern "mc-share-*.noarch.rpm" -D mcos-repo --clobber; then
-            ls -l mcos-repo/mc-share-*.rpm
-          else
-            echo "::warning::MC Share has no GitHub release with an .rpm yet: this ISO has no MC Share"
           fi
 
       - name: Free disk space
@@ -193,6 +133,15 @@ jobs:
           path: install-test/
           if-no-files-found: ignore
           retention-days: 30
+
+      # for everyone, without signing in; MCOS Media Writer downloads it from there
+      - name: Publish the ISO
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf disk
+          .github/publish-iso.sh fedora "$ARCH" out-build/*.iso "MC OS (Fedora)"
 
   # A change to MC OS Setup, tried on an ISO that's already built (minutes instead of hours)
   setup-only:

@@ -31,7 +31,9 @@ MC-OS changes:
 - Delete for good (`root/usr/bin/mcos-secure-delete`, `packages/dolphin/`): in Dolphin,
   Shift+Delete and right-click > Delete erase files so they can't be recovered (contents
   overwritten where the drive keeps them in place, then TRIM so SSDs erase the freed
-  space). The Delete key still moves to the Trash, and Empty Trash works as before.
+  space). The Delete key still moves to the Trash. Emptying the Trash and moving something to
+  another drive overwrite the files as well (`packages/mcos-erase/`, for everything Dolphin and the
+  desktop delete; Setup turns copy-on-write off in the home folder so that reaches the old data).
   Dolphin is rebuilt with a small patch for this; MC-OS Update installs it from the
   `core-*` release instead of Fedora's
 - Double-clicking a .zip extracts it next to the zip (`root/usr/bin/mcos-extract`, uses Ark).
@@ -39,20 +41,20 @@ MC-OS changes:
   Downloads. To look inside without extracting: right-click > Open With > Ark
 - MC OS Setup (`root/usr/bin/mcos-install`, `root/usr/libexec/mcos-install-backend`): the
   USB stick starts straight into one full-screen setup, no desktop and no boot menu:
-  Welcome (language, keyboard, time zone guessed, "Change" to pick) > Wi-Fi > Minecraft
-  launcher (MC OS launcher or ATLauncher; only the picked one is installed) > one password >
+  Welcome (English, international keyboard, time zone from the internet; "Change" to pick) > one
+  password >
   "everything will be erased" warning > install > Restart. The whole drive is erased and
   encrypted; the password unlocks it at start-up, then the desktop opens by itself (one
   built-in account, no name to pick; root has the same password). Runs in the `cage` kiosk
   compositor (`mcos-installer.service`). The workflow's install test installs into a QEMU
   machine with it (`.github/install-test.sh`) and starts the result
-- Discord is preinstalled (RPM Fusion)
+- Few apps: MC-Browser (the default), Firefox, VLC and KDE's basic ones. Everything else is in the MCOS Store
 - `version.json`: the Fedora version the newest MC-OS is based on. Raise it
   (for example to `46`) once MC-OS has been tested on the new Fedora; every
   MC-OS computer is then offered the upgrade through MC-OS Update.
 
-The ISO is built with the `KDE-Desktop-Live` profile. Download it from the
-latest run under the repository's Actions tab.
+The ISO is built with the `KDE-Desktop-Live` profile. Download it with
+MCOS Media Writer, or from the repository's [iso release](https://github.com/Kinggregv2/MCOS/releases/tag/iso).
 
 MC-OS is not affiliated with or endorsed by the Fedora Project.
 

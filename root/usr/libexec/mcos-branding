@@ -106,7 +106,8 @@ def logo_files():
         except OSError:
             pass
     # Debian's: its swirl in desktop-base, base-files' logo
-    files += glob.glob("/usr/share/desktop-base/debian-logos/*") + glob.glob("/usr/share/pixmaps/debian-logo*")
+    files += glob.glob("/usr/share/desktop-base/debian-logos/*") + glob.glob("/usr/share/pixmaps/debian-logo*") + \
+        glob.glob("/usr/share/plymouth/debian-logo*")
     installer = re.compile(r"(logo|header|sidebar|topbar|banner|brand|fedora)", re.I)
     files += [f for f in glob.glob("/usr/share/anaconda/pixmaps/**/*", recursive=True) if installer.search(f)]
     files += glob.glob("/usr/share/cockpit/branding/fedora*/*")

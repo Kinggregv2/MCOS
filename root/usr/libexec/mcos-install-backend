@@ -181,7 +181,7 @@ def make_partitions(disk, password):
     name = f"luks-{luks}"
     run("cryptsetup", "open", "--key-file=-", main, name, input=pw)
     mapped = f"/dev/mapper/{name}"
-    run("mkfs.btrfs", "-f", "-q", "-L", "fedora", mapped)
+    run("mkfs.btrfs", "-f", "-q", "-L", "mcos", mapped)
     return esp, boot, main, mapped, luks
 
 
@@ -190,6 +190,9 @@ def mount_all(esp, boot, mapped):
     run("mount", mapped, TARGET)
     run("btrfs", "subvolume", "create", f"{TARGET}/root")
     run("btrfs", "subvolume", "create", f"{TARGET}/home")
+    # the home folder's files are changed in place (no copy-on-write): overwriting one that goes
+    # away (libmcos-erase.so, mcos-secure-delete) then really reaches its old data
+    run("chattr", "+C", f"{TARGET}/home")
     run("umount", TARGET)
     run("mount", "-o", "subvol=root,compress=zstd:1", mapped, TARGET)
     os.makedirs(f"{TARGET}/home", exist_ok=True)
@@ -316,8 +319,7 @@ def configure(cfg, esp, boot, main, mapped, luks):
     boot_uuid = uuid(boot)
     esp_uuid = uuid(esp)
     name = f"luks-{luks}"
-    layout = cfg.get("keyboard", "us")
-    variant = cfg.get("keyboard_variant", "")
+    layout, _, variant = cfg.get("keyboard", "us").partition(":")
     keymap = console_keymap(layout, variant)
     lang = cfg.get("language", "en_US.UTF-8")
     tz = cfg.get("timezone", "UTC")
@@ -359,6 +361,9 @@ def configure(cfg, esp, boot, main, mapped, luks):
     if os.path.lexists(TARGET + "/etc/localtime"):
         os.remove(TARGET + "/etc/localtime")
     os.symlink("../" + zone.lstrip("/"), TARGET + "/etc/localtime")
+
+    if not cfg.get("timezone_known", True):
+        write("/var/lib/mcos/guess-timezone", "")  # mcos-timezone.service: once it's online
 
     # a new machine id (the USB stick's image has none)
     if os.path.exists(TARGET + "/etc/machine-id"):
@@ -407,16 +412,7 @@ def configure(cfg, esp, boot, main, mapped, luks):
     write("/etc/plasmalogin.conf.d/50-mcos-autologin.conf", autologin)
     write("/etc/sddm.conf.d/50-mcos-autologin.conf", autologin)
 
-    # --- the Minecraft launcher they picked; the other one goes
-    other = "mcos-launcher" if cfg.get("launcher") == "atlauncher" else "atlauncher"
-    base = ". /usr/libexec/mcos-base; "
-    if run("bash", "-c", base + f"base_installed {other} && echo yes", chroot=True,
-           check=False).strip() == "yes":
-        run("bash", "-c", base + f"base_remove {other}", chroot=True)
-    write("/etc/mcos/launcher", ("atlauncher" if cfg.get("launcher") == "atlauncher"
-                                 else "mcos-launcher") + "\n")
-
-    # --- Wi-Fi they joined during setup
+    # --- networks joined on the USB stick, if any
     nm = "/etc/NetworkManager/system-connections"
     if os.path.isdir(nm):
         os.makedirs(TARGET + nm, exist_ok=True)

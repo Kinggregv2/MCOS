@@ -1,0 +1,9 @@
+# A file was erased (libmcos-erase.so): have the drive forget it too
+[Unit]
+Description=MC-OS: erased files
+
+[Path]
+PathExists=%t/mcos-trim-freed.list
+
+[Install]
+WantedBy=graphical-session.target

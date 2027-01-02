@@ -74,7 +74,7 @@ fi
 # MC-OS: first-boot NVIDIA driver setup
 #--------------------------------------
 if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
-	systemctl enable mcos-nvidia-setup.service
+	systemctl enable mcos-nvidia-setup.service mcos-timezone.service
 fi
 
 #======================================
@@ -138,10 +138,7 @@ if [[ "$kiwi_profiles" == *"KDE-Desktop"* ]]; then
 	# KDE's Users page changes only the login password, which would leave the
 	# drive on the old one: hide it; MC-OS "Change Password" changes both
 	printf '\n[KDE Control Module Restrictions]\nkcm_users=false\n' >>/etc/xdg/kdeglobals
-	# MC-Browser is the web browser (also for the taskbar's browser button)
-	if [ -f /usr/share/applications/mcbrowser.desktop ]; then
-		printf '\n[General]\nBrowserApplication=mcbrowser.desktop\n' >>/etc/xdg/kdeglobals
-	fi
+	. /usr/lib/mcos/new-system.sh
 fi
 
 #======================================

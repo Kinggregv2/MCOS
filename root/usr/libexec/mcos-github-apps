@@ -341,13 +341,20 @@ def package_pattern(name):
             "arch": rf"^{name}-([^-]+-[^-]+)-(?:{ARCH}|any)\.pkg\.tar\.(?:zst|xz)$"}[KIND]
 
 
+def newer(version, than):
+    """Whether a version is higher than another one: numbers by value, anything else by letter."""
+    def key(v):
+        return [(1, int(p), "") if p.isdigit() else (0, 0, p) for p in re.findall(r"\d+|[A-Za-z]+", v)]
+    return key(version) > key(than)
+
+
 def newer_built_in(app):
-    """The newest release's package of a built-in program, if its version isn't the installed one."""
+    """The newest release's package of a built-in program, if it's newer than the installed one."""
     if app.get("link"):  # always the newest from the maker's own link, which ends at a file with its version
         url = link_state(app["link"])["final"]
         name = os.path.basename(urlparse(url).path)
         m = re.search(app["pattern"], name)
-        if m and m.group(1) != app["version"]:
+        if m and newer(m.group(1), app["version"]):
             return {"tag_name": m.group(1)}, {"name": name, "browser_download_url": url}
         return None
     pattern = re.compile(app["pattern"].replace("{ARCH}", ARCH) if app.get("pattern") else package_pattern(app["rpm"]))
@@ -362,7 +369,7 @@ def newer_built_in(app):
                 if m and asset.get("browser_download_url"):
                     # "tag_version": the file name has no version (e.g. playit_x86_64.rpm), the tag does
                     new = release.get("tag_name", "").lstrip("v") if app.get("tag_version") else m.group(1)
-                    return (release, asset) if new != app["version"] else None
+                    return (release, asset) if newer(new, app["version"]) else None
     return None
 
 

@@ -4,7 +4,7 @@
 # of this repository, where MC-OS Update finds it: a fix here reaches every MC-OS.
 # Runs in the Fedora build container, after .github/build-muvm.sh.
 set -euo pipefail
-dnf -y install rpm-build desktop-file-utils python3 >/dev/null
+dnf -y install rpm-build desktop-file-utils python3 gcc kernel-headers >/dev/null
 
 # Nothing broken gets out: every script must at least parse.
 fail=0
@@ -25,6 +25,7 @@ find root -name __pycache__ -prune -exec rm -rf {} +
 version=${MCOS_CORE_VERSION:-$(date -u +%Y%m%d.%H%M)}
 stage=$(mktemp -d)
 cp -a root/usr "$stage/"
+gcc -O2 -Wall -shared -fPIC -o "$stage/usr/lib/mcos/libmcos-erase.so" packages/mcos-erase/mcos-erase.c
 mkdir -p "$stage/etc/xdg/autostart"
 cp -a root/etc/xdg/autostart/mcos-*.desktop "$stage/etc/xdg/autostart/"
 cp -a root/etc/xdg/mimeapps.list "$stage/etc/xdg/"
@@ -65,7 +66,7 @@ update-mime-database /usr/share/mime >/dev/null 2>&1 || :
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || :
 systemctl daemon-reload >/dev/null 2>&1 || :
 systemctl --global enable mcos-minecraft-updater.service >/dev/null 2>&1 || :
-systemctl enable mcos-update-recover.service mcos-update-good.service >/dev/null 2>&1 || :
+systemctl enable mcos-update-recover.service mcos-update-good.service mcos-timezone.service >/dev/null 2>&1 || :
 # faster downloads (usr/lib/sysctl.d/60-mcos-network.conf, NetworkManager Wi-Fi setting): now, not at next start
 modprobe tcp_bbr >/dev/null 2>&1 || :
 sysctl --system >/dev/null 2>&1 || :

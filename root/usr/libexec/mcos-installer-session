@@ -26,8 +26,9 @@ pidof plymouthd >/dev/null && { serial "plymouthd still running, killing it"; pk
 systemctl stop kmsconvt@tty1.service 2>/dev/null
 fails=0
 while :; do
-    layout=$(cat "$state/keyboard" 2>/dev/null || echo us)
-    XKB_DEFAULT_LAYOUT=$layout cage -d -s -- /usr/bin/mcos-install 2>"$state/cage.log"
+    layout=$(cat "$state/keyboard" 2>/dev/null || echo us:altgr-intl)
+    variant=; [[ $layout != *:* ]] || variant=${layout#*:}
+    XKB_DEFAULT_LAYOUT=${layout%%:*} XKB_DEFAULT_VARIANT=$variant cage -d -s -- /usr/bin/mcos-install 2>"$state/cage.log"
     code=$?
     cat "$state/cage.log" >&2  # to the journal
     if grep -q mcos.autoinstall /proc/cmdline && (( fails < 3 )); then

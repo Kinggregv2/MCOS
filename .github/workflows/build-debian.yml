@@ -124,7 +124,7 @@ jobs:
 
       - name: Keep MC-OS's own programs
         if: github.ref == 'refs/heads/main'
-        run: mkdir -p own && cp mcos-repo/mcos-core_*.deb mcos-repo/dolphin_*.deb mcos-repo/libdolphinvcs*.deb own/
+        run: mkdir -p own && cp mcos-repo/mcos-core_*.deb mcos-repo/dolphin_*.deb mcos-repo/dolphin-data_*.deb mcos-repo/libdolphinvcs*.deb own/
       # MC-OS Update on Debian finds them there (not "latest": that's the Fedora ones)
       - name: Publish them for MC-OS Update
         if: github.ref == 'refs/heads/main'

@@ -61,6 +61,9 @@ cat /var/log/mcos-update.log 2>/dev/null | tail -n 60 | cut -c1-160 | sed 's/^/M
 next=/var/mcos-test/next
 [ -s $next ] || { say idle; exit 0; }
 n=$(cat $next); rm -f $next
+owners=$(stat -c %u / /etc /usr /var /etc/polkit-1 | sort -u | tr '\n' ' ')
+[ "$owners" = "0 " ] || say "owners=not root ($owners)"
+journalctl -b --no-pager -g 'ordering cycle' -q | sed 's/^/MCOS-TEST: cycle=/' >/dev/console
 if [ "$n" = 1 ]; then  # first: the package that gets updated, and what else has to work
     CHECKS
     echo 2 >$next
@@ -219,7 +222,7 @@ start() {
     if (( rc )); then
         echo "::error::$name: didn't get to \"$want\""
         echo "--- MC-OS Update's own lines"
-        plain "$name" | grep -a -E 'mcos-update|python3\[|pkexec|polkit|dnf5?\[|avc:|denied' | tail -n 120 | cut -c1-250
+        plain "$name" | grep -a -E 'mcos-test|ordering cycle|deleted to break|mcos-update|python3\[|pkexec|polkit|dnf5?\[|avc:|denied' | tail -n 120 | cut -c1-250
         echo "--- last lines"
         plain "$name" | tail -n 25 | cut -c1-250
         exit 1
@@ -235,6 +238,7 @@ has update 'MCOS-TEST: power button: primaryActions=3 systemFavorites=shutdown' 
     ! has update 'MCOS-TEST: erase=(home|Trash|not .*)|MCOS-TEST: erase=no (path|TRIM)' || { echo "::error::deleted files aren't overwritten"; exit 1; }
 [[ ${MCOS_CURRENT:-} ]] || has update 'browser: mcbrowser.desktop video: .*(vlc|VLC)' || { echo "::error::MC-Browser or VLC isn't the default"; exit 1; }
 has update 'MCOS-TEST: x11=ok' || { echo "::error::programs made for X11 don't start"; exit 1; }
+! has update 'MCOS-TEST: (owners=|cycle=)' || { echo "::error::system folders with the wrong owner, or services that wait for each other"; exit 1; }
 has update 'MCOS-TEST: alt\+f4=killed' && ! has update 'alt\+f4=ended the desktop' || { echo "::error::Alt+F4 doesn't kill the program in front"; exit 1; }
 expect update 'version=2 desktop=yes try=off back=no'
 if [[ $system == debian ]]; then

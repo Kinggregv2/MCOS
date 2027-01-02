@@ -55,6 +55,8 @@ cat >"$top/DEBIAN/postinst" <<'POST'
 #!/bin/sh
 /usr/libexec/mcos-branding >/dev/null 2>&1 || :
 [ "$1" = triggered ] && exit 0
+# (the first ISOs, until Jan 2, left / and /etc to the user id that built them)
+for d in / /etc; do [ "$(stat -c %u "$d")" = 0 ] || chown 0:0 "$d"; done
 update-mime-database /usr/share/mime >/dev/null 2>&1 || :
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || :
 systemctl --global enable mcos-minecraft-updater.service >/dev/null 2>&1 || :

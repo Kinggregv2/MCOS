@@ -1,7 +1,7 @@
 [Unit]
 Description=MC-OS: set the time zone from the internet
 ConditionPathExists=/var/lib/mcos/guess-timezone
-After=network.target graphical.target
+After=network.target
 StartLimitIntervalSec=0
 
 [Service]

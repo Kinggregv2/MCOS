@@ -37,7 +37,8 @@ if [[ $stage != iso ]]; then
         trixie "$sys" $here/root/etc/apt/sources.list.d/debian.sources
     rm -f "$sys/etc/apt/sources.list"
     cp -a $here/root/. "$sys/"
-    chown -R 0:0 "$sys/etc/apt" "$sys/etc/default" "$sys/etc/xdg" "$sys/etc/systemd"
+    # (all of it, / and /etc too, would otherwise belong to whoever built it)
+    (cd "$here/root" && find . -printf '%P\0') | while IFS= read -r -d '' f; do chown -h 0:0 "$sys/$f"; done
     # MC-OS's own programs and apps
     mkdir -p "$sys/tmp/debs"
     cp mcos-repo/*.deb "$sys/tmp/debs/"

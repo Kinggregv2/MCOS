@@ -71,7 +71,7 @@ if [ "$n" = 1 ]; then  # first: the package that gets updated, and what else has
     n=$(cat $next); rm -f $next
 fi
 ln -sfn "repo$n" /var/mcos-test/repo
-user() { runuser -u mcos -- env XDG_RUNTIME_DIR=/run/user/$(id -u mcos) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u mcos)/bus "$@"; }
+user() { runuser -u mcos -- env XDG_RUNTIME_DIR=/run/user/$(id -u mcos) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u mcos)/bus timeout -k 5 60 env "$@"; }
 say "power button: $(grep -h -A40 'plugin=org.kde.plasma.kickoff' /home/mcos/.config/plasma-org.kde.plasma.desktop-appletsrc | grep -E '^(systemFavorites|primaryActions)' | sort -u | tr '\n' ' ')"
 sync
 if [ -e /usr/lib/mcos/libmcos-erase.so ] && [ "$n" = 2 ]; then  # what's deleted is overwritten first
@@ -90,6 +90,7 @@ if [ -e /usr/lib/mcos/libmcos-erase.so ] && [ "$n" = 2 ]; then  # what's deleted
     [ -e /run/user/$(id -u mcos)/mcos-trim-freed.list ] || say "erase=nothing overwritten"
     sleep 25; [ ! -e /run/user/$(id -u mcos)/mcos-trim-freed.list ] || say "erase=no TRIM"
     say "erase=checked"
+    sed "s/^/MCOS-LOG: /" /tmp/erase.log | tail -n 5 >/dev/console
 elif [ "$n" = 2 ]; then
     say "erase=no library"
 fi

@@ -103,6 +103,7 @@ refuse "the browser has its own window too" inside throwaway-1 'pgrep -x Xwaylan
 check "the browser runs in it" inside throwaway-1 'pgrep -x mcbrowser'
 inside throwaway-1 'pkill -x mcbrowser'; sleep 25
 refuse "closing it deletes everything in it" test -e /var/lib/mcos-boxes/boxes/throwaway-1
+refuse "also what its windows showed" test -e /run/mcos-boxes-screens/throwaway-1
 check "Tor box is made" $B create Private purple tor
 check "Tor box starts" $B start private
 check "Tor box gets an address from the internet box" inside private 'for i in $(seq 20); do ip -4 -o addr show scope global | grep -q " 10.138" && exit 0; sleep 1; done; exit 1'

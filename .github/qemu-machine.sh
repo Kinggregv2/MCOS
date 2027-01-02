@@ -6,7 +6,10 @@
 #   serial       the kernel's name for the serial port
 #   uefi_vars    template for the UEFI settings file
 #   machine      QEMU command: machine, processor, UEFI, screen, keyboard
+#   nic          its network card
 #   cdrom ISO    sets cd_args: QEMU arguments that put the ISO in the drive
+# With MCOS_TEST_IOMMU=1 (Secure MC OS, Intel/AMD): a computer whose network card can be given to a virtual machine.
+nic=(-nic user,model=virtio-net-pci)
 accel=tcg; [ -e /dev/kvm ] && accel=kvm
 slow=1
 if [[ $(uname -m) == aarch64 ]]; then
@@ -24,4 +27,11 @@ else
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
         -vga virtio -display none)
     cdrom() { cd_args=(-cdrom "$1"); }
+    if [[ ${MCOS_TEST_IOMMU:-} ]]; then
+        machine=(qemu-system-x86_64 -machine "q35,accel=$accel,kernel-irqchip=split" -cpu max -smp 4 -m 10000
+            -device intel-iommu,intremap=on,caching-mode=on,device-iotlb=on
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
+            -vga virtio -display none)
+        nic=(-netdev user,id=n -device pcie-root-port,id=rp1,slot=1 -device e1000e,netdev=n,bus=rp1,romfile=)
+    fi
 fi

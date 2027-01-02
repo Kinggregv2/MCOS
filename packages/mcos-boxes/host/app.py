@@ -525,7 +525,7 @@ def gui():
 
         def show_list(self, answer):
             boxes = [b for b in answer["boxes"] if b["id"] != INTERNET]
-            self.newest = answer["newest"]
+            self.newest, self.locked = answer["newest"], answer["locked"]
             self.net_button.setVisible(answer["locked"])
             self.warning.setText(answer["problem"] or "")
             self.warning.setVisible(bool(answer["problem"]))
@@ -551,6 +551,7 @@ def gui():
                 return self.refresh()
             name, colour, net = left.pop(0)
             return self.work({"do": "create", "label": name, "colour": colour, "net": net}, f"Making {name}…",
+                             ("No network cable? Press Wi-Fi first. " if self.locked else "") +
                              "Pick a box, then press \"Install programs\". They show up in the menu.",
                              lambda _: self.first_boxes(left))
 

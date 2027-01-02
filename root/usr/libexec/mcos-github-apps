@@ -312,6 +312,8 @@ def tidy(apps):
 
 def built_in():
     """MC-OS's own programs from GitHub, as app entries keyed like remembered ones."""
+    if os.path.exists("/etc/mcos-boxes/no-internet"):  # Secure MC OS: MC-OS Boxes brings them
+        return {}
     try:
         with open(BUILT_IN) as f:
             listed = json.load(f)

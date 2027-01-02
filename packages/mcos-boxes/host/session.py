@@ -453,6 +453,12 @@ def main():
     session = Session()  # noqa: F841 - has to stay
     if shutil.which("mcos-boxes-sound"):  # ends at once when no box may hear or see anything
         QTimer.singleShot(5000, lambda: subprocess.Popen(["mcos-boxes-sound", "--background"]))
+    welcomed = os.path.expanduser("~/.local/share/mcos-boxes/welcomed")
+    if os.path.exists("/etc/mcos-boxes/no-internet") and not os.path.exists(welcomed):  # Secure MC OS's first start
+        os.makedirs(os.path.dirname(welcomed), exist_ok=True)
+        with open(welcomed, "w"):
+            pass
+        QTimer.singleShot(3000, lambda: subprocess.Popen(["mcos-boxes"]))
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     tick = QTimer()
     tick.start(1000)

@@ -1,0 +1,5 @@
+# USB devices the user gave to this box: its programs may use them
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", MODE="0666"
+SUBSYSTEM=="hidraw", MODE="0666"
+SUBSYSTEM=="tty", SUBSYSTEMS=="usb", MODE="0666"
+SUBSYSTEM=="input", SUBSYSTEMS=="usb", KERNEL=="event*", MODE="0666"

@@ -12,13 +12,14 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 
 import bridges
 
 HOST = 2
-AGENT_PORT, PROXY_PORT, BOX_APT_PORT, EVENTS_PORT = 5000, 5001, 5002, 6001
+AGENT_PORT, PROXY_PORT, BOX_APT_PORT, MAIN_PROXY_PORT, EVENTS_PORT = 5000, 5001, 5002, 5003, 6001
 USER = "user"
 WHO = pwd.getpwnam(USER)
 RUNTIME = f"/run/user/{WHO.pw_uid}"
@@ -26,6 +27,9 @@ FOLDERS = ["/usr/local/share/applications", "/usr/share/applications", "/var/lib
            f"{WHO.pw_dir}/.local/share/applications"]
 # what a Debian system may download from through the internet box's proxy
 SERVERS = re.compile(r"(deb|security|ftp\.[a-z]{2}|cdn-fastly\.deb)\.debian\.org")
+# the main system also gets MC-OS Boxes itself and NVIDIA's driver
+MAIN_SERVERS = re.compile(SERVERS.pattern + r"|(api\.)?github\.com|(release-assets|objects)\.githubusercontent\.com"
+                          r"|(developer\.)?download\.nvidia\.com")
 apt_lock = threading.Lock()
 PICTURE_SIDE = 8192
 config = {}
@@ -211,11 +215,13 @@ def become_internet(wanted):
     bridges.start(trunk)
     config["trunk"] = trunk
     bridges.apply(trunk, wanted)
-    serve(socket.AF_VSOCK, (0xFFFFFFFF, PROXY_PORT), lambda c, p: proxy(c) if p[0] == HOST else c.close())
+    for port, servers in ((PROXY_PORT, SERVERS), (MAIN_PROXY_PORT, MAIN_SERVERS)):
+        serve(socket.AF_VSOCK, (0xFFFFFFFF, port),
+              lambda c, p, servers=servers: proxy(c, servers) if p[0] == HOST else c.close())
 
 
-def proxy(conn):
-    """A web proxy that only knows Debian's servers, for the main system's updates."""
+def proxy(conn, servers):
+    """A web proxy that only knows a few servers: for the updates of boxes without internet and of the main system."""
     f = conn.makefile("rb")
     try:
         first = f.readline(4096).decode("latin1").split()
@@ -228,8 +234,8 @@ def proxy(conn):
         else:
             host, port = re.fullmatch(r"http://([^/:]+)(?::(\d+))?/.*", target).groups()
             port = port or "80"
-        if not SERVERS.fullmatch(host) or port not in ("80", "443") or method not in ("CONNECT", "GET", "HEAD"):
-            conn.sendall(b"HTTP/1.1 403 Only Debian's servers\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        if not servers.fullmatch(host) or port not in ("80", "443") or method not in ("CONNECT", "GET", "HEAD"):
+            conn.sendall(b"HTTP/1.1 403 Only for updates\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return
         with socket.create_connection((host, int(port)), 30) as out:
             out.settimeout(None)
@@ -314,7 +320,16 @@ def handle(req, send, f):
     if do == "update":
         with apt_lock:
             fresh_lists(progress, True)
-            return apt(progress, "full-upgrade", "--autoremove")
+            # by itself, nothing that's installed is ever removed
+            apt(progress, *(["upgrade", "--with-new-pkgs"] if req.get("quiet") else ["full-upgrade", "--autoremove"]))
+            if config.get("net") == "none" or config.get("internet"):
+                return None
+            progress(None, "Updating what isn't from Debian…")
+            r = run(sys.executable, "/usr/lib/mcos-box/update.py")
+            if r.returncode:
+                print("update:", r.stdout[-2000:])
+                raise RuntimeError("Debian's programs are up to date, but MC-Browser couldn't be updated.")
+            return None
     if do == "put":
         folder = f"{WHO.pw_dir}/Downloads"
         as_user("mkdir", "-p", folder)

@@ -1,4 +1,10 @@
 [Default Applications]
+x-scheme-handler/http=mcbrowser.desktop
+x-scheme-handler/https=mcbrowser.desktop
+x-scheme-handler/about=mcbrowser.desktop
+text/html=mcbrowser.desktop
+application/xhtml+xml=mcbrowser.desktop
+application/pdf=mcbrowser.desktop
 application/vnd.debian.binary-package=mcos-box-install.desktop
 application/x-deb=mcos-box-install.desktop
 inode/directory=thunar.desktop

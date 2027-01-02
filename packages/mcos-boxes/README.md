@@ -25,4 +25,15 @@ separate virtual machines ("boxes"), and only their windows show on the desktop.
 `host/` runs on the main system, `guest/` in the boxes. `build-image.sh` makes the image, `build-debs.sh` the packages,
 `tests/` tries it with real virtual machines (in `.github/workflows/boxes.yml`).
 
-Not there yet: 3D acceleration in boxes, microphones and cameras, USB devices, ARM.
+- **Microphone and camera**: every box has both, silent and black. "Sound and cameras" (`audio-nodes/`, Audio Nodes with a
+  node for every box) runs on the main system: a wire from the microphone, the camera or the screen to a box is what
+  lets it hear or see. `host/senses.py` carries it to the box, `guest/devices.py` makes the microphone and camera of it.
+- **USB devices** can be given to a box, which then gets them whenever they're plugged in. QEMU gets only the opened
+  device from the service (`host/usb.py`), nothing else on the USB ports.
+- **Browsers**: MC-Browser is the default one in boxes, Firefox is there too.
+- **Updates** need nobody: once a day the service updates the running boxes (Debian's programs, MC-Browser and
+  programming languages installed by hand) and MC-OS Boxes itself from the newest release here. A release with
+  a new image is made every week when the tests pass.
+- **Alt+F4**: SIGUSR1 to the process a box's window belongs to kills that program in its box.
+
+Not there yet: 3D acceleration in boxes, ARM.

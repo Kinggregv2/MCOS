@@ -3,6 +3,8 @@ on:
   push:
     branches: [main, "claude/**"]
     paths: ["packages/mcos-boxes/**", ".github/workflows/boxes.yml"]
+  schedule:
+    - cron: "0 3 * * 6" # every week a new image, so new boxes start up to date
   workflow_dispatch:
 
 permissions:
@@ -15,7 +17,7 @@ concurrency:
 jobs:
   boxes:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Real virtual machines
@@ -31,7 +33,7 @@ jobs:
           path: |
             out/base.qcow2
             test/base.qcow2
-          key: boxes-image-${{ hashFiles('packages/mcos-boxes/build-image.sh', 'packages/mcos-boxes/make-protocol.py', 'packages/mcos-boxes/host/wire.py', 'packages/mcos-boxes/guest/**') }}
+          key: boxes-image-${{ github.event_name == 'schedule' && github.run_id || 'push' }}-${{ hashFiles('root/usr/libexec/mcos-update-languages', 'packages/mcos-boxes/build-image.sh', 'packages/mcos-boxes/make-protocol.py', 'packages/mcos-boxes/host/wire.py', 'packages/mcos-boxes/guest/**') }}
       - name: Make the box images
         if: steps.images.outputs.cache-hit != 'true'
         run: |
@@ -49,6 +51,12 @@ jobs:
             out/base.qcow2
             test/base.qcow2
           key: ${{ steps.images.outputs.cache-primary-key }}
+      - uses: actions/setup-dotnet@v4
+        with: {dotnet-version: "10.0.x"}
+      - name: Make the sound program
+        run: |
+          sudo chown "$USER" out test
+          packages/mcos-boxes/audio-nodes/build.sh out; cp out/mcos-boxes-sound_*.deb test/
       - name: Make the packages
         run: |
           sudo mkdir -p /mnt/work
@@ -83,6 +91,10 @@ jobs:
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           v=boxes-$(cat packages/mcos-boxes/VERSION)
+          [ "$GITHUB_EVENT_NAME" != schedule ] || v=$v-$(date -u +%Y%m%d)
           gh release view "$v" >/dev/null 2>&1 && { echo "$v is already out"; exit 0; }
           gh release create "$v" out/*.deb --latest=false --title "MC-OS Boxes $(cat packages/mcos-boxes/VERSION)" \
-            --notes "For Debian 13. Download both .deb files into one folder, then: sudo apt install ./mcos-boxes*.deb"
+            --notes "For Debian 13. Download all .deb files into one folder, then: sudo apt install ./mcos-boxes*.deb. It updates itself after that."
+          # the weekly ones are big: only the newest three stay
+          gh release list --limit 200 --json tagName -q '.[].tagName' | { grep -E '^boxes-.*-[0-9]{8}$' || true; } | sort -t- -k3 -r | tail -n +4 |
+            while read -r old; do gh release delete "$old" --yes --cleanup-tag; done

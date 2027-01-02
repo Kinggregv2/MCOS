@@ -21,9 +21,11 @@ from PyQt6.QtGui import QIcon, QImage
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QSystemTrayIcon
 
 import receive
+import senses
 import vpnfile
 from common import (
-    APP_ID, COLOURS, EVENTS_PORT, INTERNET, LIB, SCREENS, SOCKET, SOUND_PORT, WINDOWS_PORT, ask, clean, colour_scheme,
+    APP_ID, CAMERA_PORT, COLOURS, EVENTS_PORT, INTERNET, LIB, MICROPHONE_PORT, SCREENS, SOCKET, SOUND_PORT, WINDOWS_PORT,
+    ask, clean, colour_scheme,
 )
 
 HOME = os.path.expanduser("~")
@@ -161,6 +163,7 @@ def menu_folders(boxes):
 class Session(QObject):
     ask_file = pyqtSignal(object)
     problem = pyqtSignal(str)
+    senses_changed = pyqtSignal()
 
     def __init__(self):
         super().__init__()
@@ -172,14 +175,30 @@ class Session(QObject):
         self.tray.setToolTip("MC-OS Boxes")
         menu = QMenu()
         menu.addAction("Open MC-OS Boxes", lambda: subprocess.Popen(["mcos-boxes"]))
+        menu.addAction("Sound and cameras…", lambda: subprocess.Popen(["mcos-boxes-sound"]))
         self.menu = menu
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda why: why == QSystemTrayIcon.ActivationReason.Trigger
                                     and subprocess.Popen(["mcos-boxes"]))
         self.tray.show()
-        for port, target in ((WINDOWS_PORT, self.on_window), (EVENTS_PORT, self.on_event), (SOUND_PORT, self.on_sound)):
+        self.senses = senses.Senses(self.for_senses, self.senses_changed.emit)
+        self.senses_changed.connect(self.show_senses)
+        for port, target in ((WINDOWS_PORT, self.on_window), (EVENTS_PORT, self.on_event), (SOUND_PORT, self.on_sound),
+                             (MICROPHONE_PORT, lambda box, conn: self.senses.line("mic", box["id"], conn)),
+                             (CAMERA_PORT, lambda box, conn: self.senses.line("camera", box["id"], conn))):
             self.listen(port, target)
         threading.Thread(target=self.keep_up, daemon=True).start()
+
+    def for_senses(self):
+        with self.lock:
+            return [{"id": b["id"], "label": b["label"], "colour": "#%02x%02x%02x" % COLOURS[b["colour"]], "running": b["running"],
+                     "old": b.get("agent", 1) < 5} for b in self.boxes.values() if b["id"] != INTERNET and not b.get("hidden")]
+
+    def show_senses(self):
+        """The tray says which boxes hear or see the user now."""
+        with self.lock:
+            lines = [f"{self.boxes[box]['label']} can {what}" for box, what in self.senses.who().items() if box in self.boxes]
+        self.tray.setToolTip("MC-OS Boxes" + "".join(f"\n{html.escape(text, quote=False)}" for text in lines))
 
     def listen(self, port, target):
         s = socket.socket(socket.AF_VSOCK)
@@ -226,9 +245,15 @@ class Session(QObject):
         return shown
 
     def keep_up(self):
-        known = {}
+        known, plugged = {}, None
         while True:
             try:
+                self.senses_changed.emit()
+                now = {d["id"]: d for d in ask({"do": "usb"})}
+                for d in now.values() if plugged is not None else ():
+                    if d["id"] not in plugged and not d["box"] and d["kind"] != "input":
+                        self.problem.emit(f"{d['name']} was plugged in. To use it in a box: MC-OS Boxes > USB devices.")
+                plugged = now
                 for b in self.refresh():
                     if b["throwaway"]:
                         continue
@@ -390,6 +415,12 @@ class Session(QObject):
         with conn:
             try:
                 while data := conn.recv(16384):
+                    if self.senses.give_sound(box["id"], data):  # it goes to the sound program instead
+                        if player:
+                            player.terminate()
+                            player.wait()
+                            player = None
+                        continue
                     quiet = quiet + len(data) if data.count(0) == len(data) else 0
                     if player and (quiet > 192000 * 3 or player.poll() is not None):
                         player.stdin.close()
@@ -420,6 +451,8 @@ def main():
         except (OSError, RuntimeError):
             time.sleep(1)
     session = Session()  # noqa: F841 - has to stay
+    if shutil.which("mcos-boxes-sound"):  # ends at once when no box may hear or see anything
+        QTimer.singleShot(5000, lambda: subprocess.Popen(["mcos-boxes-sound", "--background"]))
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     tick = QTimer()
     tick.start(1000)

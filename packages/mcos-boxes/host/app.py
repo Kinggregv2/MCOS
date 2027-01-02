@@ -7,11 +7,13 @@
     mcos-boxes throwaway [PROGRAM]      a new box that's deleted when its last window closes
     mcos-boxes list | create NAME [COLOUR] [BRIDGE|none] | remove BOX | start BOX | stop BOX
     mcos-boxes install BOX PROGRAM... | uninstall BOX PROGRAM... | update [BOX] | reset BOX
+    mcos-boxes usb | usb give DEVICE BOX | usb take DEVICE    USB devices, and which box has them
     mcos-boxes bridges | bridge add NAME [normal|tor|vpn FILE] | bridge vpn BRIDGE FILE
     mcos-boxes bridge rename BRIDGE NAME | bridge remove BRIDGE
     mcos-boxes no-internet on|off       take the internet away from the main system (needs a restart)
 """
 import os
+import subprocess
 import sys
 import threading
 
@@ -349,6 +351,66 @@ def gui():
             if b := self.picked():
                 self.send({"do": "bridge-remove", "bridge": b["id"]})
 
+    class Usb(QDialog):
+        """Which of the plugged in USB devices this box has."""
+        def __init__(self, parent, box):
+            super().__init__(parent)
+            self.box = box
+            self.setWindowTitle(f"USB devices for {box['label']}")
+            self.resize(520, 360)
+            layout = QVBoxLayout(self)
+            layout.addWidget(plain(f"Tick what {box['label']} may use. The main system and the other boxes can't use it then. "
+                                   "It also goes there by itself when you plug it in again."))
+            self.list, self.status = QListWidget(), plain("")
+            self.list.itemChanged.connect(self.changed)
+            layout.addWidget(self.list)
+            layout.addWidget(self.status)
+            layout.addWidget(QPushButton("Close", clicked=self.accept))
+            self.shown = None
+            self.timer = QTimer(self, interval=2000)
+            self.timer.timeout.connect(self.look)
+            self.timer.start()
+            self.look()
+
+        def look(self):
+            job = Job({"do": "usb"})
+            job.done.connect(self.show_list)
+            job.failed.connect(self.status.setText)
+            job.start()
+
+        def show_list(self, devices):
+            if devices == self.shown:
+                return
+            self.shown, labels = devices, {b["id"]: b["label"] for b in self.parent().boxes}
+            self.list.blockSignals(True)
+            self.list.clear()
+            for d in devices:
+                other = d["box"] and d["box"] != self.box["id"]
+                item = QListWidgetItem(d["name"] + (f"  •  {labels.get(d['box'], 'the internet box')} has it" if other else ""))
+                item.setData(Qt.ItemDataRole.UserRole, d)
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if d["box"] == self.box["id"] else Qt.CheckState.Unchecked)
+                self.list.addItem(item)
+            self.list.blockSignals(False)
+            if not devices:
+                self.status.setText("Nothing is plugged in.")
+
+        def changed(self, item):
+            d, give = item.data(Qt.ItemDataRole.UserRole), item.checkState() == Qt.CheckState.Checked
+            self.shown = None
+            if give and d["kind"] == "input" and QMessageBox.warning(
+                    self, "USB devices", f"{d['name']} may be your keyboard or mouse. In {self.box['label']} it can't control the "
+                    "main system any more. Without another one you'd have to unplug it and turn the computer off.",
+                    QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel,
+                    ) != QMessageBox.StandardButton.Ok:
+                return self.look()
+            self.status.setText("")
+            job = Job({"do": "usb-give", "device": d["id"], "box": self.box["id"] if give else None})
+            job.done.connect(lambda _: self.look())
+            job.failed.connect(lambda why: (self.status.setText(why), self.look()))
+            job.start()
+            return None
+
     class Wifi(QDialog):
         def __init__(self, parent):
             super().__init__(parent)
@@ -400,7 +462,7 @@ def gui():
             super().__init__()
             self.setWindowTitle("MC-OS Boxes")
             self.resize(760, 520)
-            self.boxes, self.bridges, self.busy = [], [], False
+            self.boxes, self.bridges, self.busy, self.newest = [], [], False, 0
             page = QWidget()
             self.setCentralWidget(page)
             layout = QVBoxLayout(page)
@@ -422,7 +484,7 @@ def gui():
             side.addWidget(self.details)
             self.box_buttons = []
             for text, call in (("Install programs…", self.install), ("Open its files", self.files),
-                               ("Settings…", self.settings), ("Update its programs", self.update_box),
+                               ("USB devices…", self.usb), ("Settings…", self.settings), ("Update its programs", self.update_box),
                                ("Turn off", self.stop), ("Reset… (keeps your files)", self.reset),
                                ("Delete…", self.delete)):
                 b = QPushButton(text, clicked=call)
@@ -438,6 +500,9 @@ def gui():
             bottom.addWidget(QPushButton(QIcon.fromTheme("network-wired"), "Bridges…",
                                          clicked=lambda: Bridges(self).exec(),
                                          toolTip="The ways to the internet that boxes can use"))
+            bottom.addWidget(QPushButton(QIcon.fromTheme("audio-input-microphone"), "Sound and cameras…",
+                                         clicked=lambda: subprocess.Popen(["mcos-boxes-sound"]),
+                                         toolTip="Which boxes may hear and see you"))
             self.net_button = QPushButton(QIcon.fromTheme("network-wireless"), "Wi-Fi…",
                                           clicked=lambda: Wifi(self).exec())
             bottom.addWidget(self.net_button)
@@ -460,6 +525,7 @@ def gui():
 
         def show_list(self, answer):
             boxes = [b for b in answer["boxes"] if b["id"] != INTERNET]
+            self.newest = answer["newest"]
             self.net_button.setVisible(answer["locked"])
             self.warning.setText(answer["problem"] or "")
             self.warning.setVisible(bool(answer["problem"]))
@@ -498,7 +564,9 @@ def gui():
                 button.setEnabled(bool(b) and not self.busy)
             self.title.setText(b["label"] if b else "No boxes yet")
             self.details.setText("" if not b else net_name(b["net"], self.bridges) + (
-                f"\nInstalled: {', '.join(b['apps'])}" if b["apps"] else "\nNothing extra installed yet"))
+                f"\nInstalled: {', '.join(b['apps'])}" if b["apps"] else "\nNothing extra installed yet") + (
+                "\nMade before boxes had a microphone, a camera and MC-Browser. Reset it to get them; your files stay."
+                if b.get("agent", 1) < self.newest else ""))
 
         def work(self, request, text, finished="", then=None):
             if self.busy:
@@ -546,6 +614,9 @@ def gui():
                 self.work({"do": "set", "box": b["id"], "colour": d.colour.currentData(), "net": net,
                            "fullscreen": d.full.isChecked()}, "Saving…", note)
 
+        def usb(self):
+            Usb(self, self.box()).exec()
+
         def install(self):
             Programs(self, self.box()).exec()
 
@@ -575,7 +646,7 @@ def gui():
         def throwaway(self):
             self.work({"do": "create", "label": free_name(self.boxes), "colour": "red", "throwaway": True},
                       "Making a throwaway box…", "",
-                      lambda b: self.work({"do": "launch", "box": b["id"], "app": "firefox-esr"}, "Starting it…"))
+                      lambda b: self.work({"do": "launch", "box": b["id"], "app": "mcbrowser"}, "Starting it…"))
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("mcos-boxes")
@@ -620,11 +691,19 @@ def command(do, args):
     elif do == "throwaway":
         box = ask({"do": "create", "label": free_name(ask({"do": "list"})["boxes"]), "colour": "red",
                    "throwaway": True})
-        ask({"do": "launch", "box": box["id"], "app": args[0] if args else "firefox-esr"}, say)
+        ask({"do": "launch", "box": box["id"], "app": args[0] if args else "mcbrowser"}, say)
     elif do == "list":
         everything = ask({"do": "list"})
         for b in everything["boxes"]:
             print(f"{b['id']:24} {'on ' if b['running'] else 'off'}  {b['colour']:7} {net_name(b['net'], everything['bridges'])}")
+    elif do == "usb":
+        if not args:
+            for d in ask({"do": "usb"}):
+                print(f"{d['id']:40} {d['box'] or '-':24} {d['name']}")
+        elif args[0] == "give" and len(args) == 3 or args[0] == "take" and len(args) == 2:
+            ask({"do": "usb-give", "device": args[1], "box": args[2] if args[0] == "give" else None})
+        else:
+            sys.exit(__doc__)
     elif do == "bridges":
         everything = ask({"do": "list"})
         for b in everything["bridges"]:

@@ -16,7 +16,7 @@ PAGES = "https://github.com/Kinggregv2/MCOS/releases"
 FILE = re.compile(r"([a-z0-9-]+)_([0-9][0-9A-Za-z.+~-]*)_amd64\.deb")
 # start of the release's name, the packages in it, those it has to have
 BOXES = ("boxes-", ("mcos-boxes", "mcos-boxes-image", "mcos-boxes-sound"), {"mcos-boxes", "mcos-boxes-image"})
-MAIN = ("core-debian-", ("mcos-core", "dolphin", "libdolphinvcs6"), {"mcos-core"})  # for a main system without internet
+MAIN = ("core-debian-", ("mcos-core", "dolphin", "dolphin-data", "libdolphinvcs6"), {"mcos-core"})  # for a main system without internet
 
 
 class Refused(OSError):
@@ -107,6 +107,8 @@ def releases(dial, which=BOXES):
 def check(dial, folder, which=BOXES):
     """Downloads what's newer than what's installed. Returns the files."""
     found = newest(releases(dial, which), which)
+    if "dolphin-data" not in found:  # the other two only install together with it
+        found = {p: f for p, f in found.items() if "dolphin" not in p}
     todo = [(p, v, a) for p, (v, a) in found.items() if newer(v, version(p)) and (version(p) or which is BOXES)]
     shutil.rmtree(folder, ignore_errors=True)
     if not todo:

@@ -29,6 +29,8 @@ jobs:
           boxes=$(newest boxes-) core=$(newest core-debian-); echo "$boxes $core"
           gh release download "$boxes" -p '*.deb' -D mcos-repo
           gh release download "$core" -p '*dolphin*.deb' -D mcos-repo
+          # (its parts only install together; without one of them, it's Debian's own)
+          ls mcos-repo/dolphin-data_*.deb || rm -f mcos-repo/*dolphin*.deb
           ls -l mcos-repo
       # the program itself as it is here; its big picture of a box's drive comes from the release
       - name: Pack this version of MC-OS Boxes

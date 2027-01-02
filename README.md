@@ -49,6 +49,10 @@ MC-OS changes:
   compositor (`mcos-installer.service`). The workflow's install test installs into a QEMU
   machine with it (`.github/install-test.sh`) and starts the result
 - Few apps: MC-Browser (the default), Firefox, VLC and KDE's basic ones. Everything else is in the MCOS Store
+- Programming languages installed with rustup, nvm, uv, pipx, Bun, Deno, SDKMAN and the like are
+  updated by MC-OS Update too (`root/usr/libexec/mcos-update-languages`), each within its version line
+- Alt+F4 kills the program in front at once (`root/usr/share/kwin/scripts/mcos-kill`,
+  `root/usr/libexec/mcos-kill-program`); the desktop's own windows are only closed
 - `version.json`: the Fedora version the newest MC-OS is based on. Raise it
   (for example to `46`) once MC-OS has been tested on the new Fedora; every
   MC-OS computer is then offered the upgrade through MC-OS Update.

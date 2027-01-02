@@ -26,7 +26,15 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       core: ${{ steps.v.outputs.core }}
+    permissions:
+      contents: read
+      actions: write
     steps:
+      - name: Keep the weekly build on  # (GitHub turns it off after 60 days without a commit)
+        if: github.event_name == 'schedule'
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/build-iso.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - id: v
         run: echo "core=$(date -u +%Y%m%d.%H%M)" >> "$GITHUB_OUTPUT"
 

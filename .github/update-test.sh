@@ -61,6 +61,9 @@ cat /var/log/mcos-update.log 2>/dev/null | tail -n 60 | cut -c1-160 | sed 's/^/M
 next=/var/mcos-test/next
 [ -s $next ] || { say idle; exit 0; }
 n=$(cat $next); rm -f $next
+owners=$(stat -c %u / /etc /usr /var /etc/polkit-1 | sort -u | tr '\n' ' ')
+[ "$owners" = "0 " ] || say "owners=not root ($owners)"
+journalctl -b --no-pager -g 'ordering cycle' -q | sed 's/^/MCOS-TEST: cycle=/' >/dev/console
 if [ "$n" = 1 ]; then  # first: the package that gets updated, and what else has to work
     CHECKS
     echo 2 >$next
@@ -95,6 +98,18 @@ elif [ "$n" = 2 ]; then
     say "erase=no library"
 fi
 ls /tmp/.X11-unix 2>/dev/null | grep -q X && say "x11=ok" || { say "x11=missing"; { ls -ld /tmp /tmp/.X11-unix; findmnt /tmp; systemctl --no-pager status systemd-tmpfiles-setup sddm | head -40; } 2>&1 | sed 's/^/MCOS-LOG: /' >/dev/console; }
+if [ "$n" = 2 ] && [ -e /usr/libexec/mcos-kill-program ]; then  # Alt+F4: gone at once, without being asked
+    printf 'import sys\nfrom PyQt6.QtWidgets import QApplication, QLabel\na = QApplication(sys.argv)\nw = QLabel("Alt+F4 test")\nw.closeEvent = lambda e: (print("asked", flush=True), e.ignore())\nw.show()\na.exec()\n' >/tmp/alt-f4.py
+    screen=$(user systemctl --user show-environment | grep '^WAYLAND_DISPLAY=')
+    (user QT_QPA_PLATFORM=wayland QT_FORCE_STDERR_LOGGING=1 "${screen:-WAYLAND_DISPLAY=wayland-0}" python3 /tmp/alt-f4.py >/tmp/alt-f4.log 2>&1) &
+    sleep 8
+    desktop=$(pgrep -x plasmashell | head -n1)
+    say "press Alt+F4 now"
+    for _ in $(seq 20); do sleep 1; pgrep -f '^python3 /tmp/alt-f4.py' >/dev/null || break; done
+    if pgrep -f '^python3 /tmp/alt-f4.py' >/dev/null; then say "alt+f4=still running"; elif grep -q "^asked" /tmp/alt-f4.log; then say "alt+f4=asked it to close"; elif grep -q "^Killed" /tmp/alt-f4.log; then say "alt+f4=killed"; else say "alt+f4=ended by itself"; fi
+    { echo "$screen"; cat /tmp/alt-f4.log; user journalctl --user -b --no-pager -n 8 -u 'mcos-kill@*'; grep -h "MC-OS Kill\|^Window Close" /home/mcos/.config/kglobalshortcutsrc; } 2>&1 | sed 's/^/MCOS-LOG: /' >/dev/console
+    [ "$(pgrep -x plasmashell | head -n1)" = "$desktop" ] || say "alt+f4=ended the desktop"
+fi
 say "taskbar: $(grep -h '^launchers=' /home/mcos/.config/plasma-org.kde.plasma.desktop-appletsrc | head -n1)  browser: $(user xdg-mime query default x-scheme-handler/https) video: $(user xdg-mime query default video/mp4)"
 user gdbus call --session --dest org.kde.LogoutPrompt --object-path /LogoutPrompt --method org.kde.LogoutPrompt.promptAll >/dev/console 2>&1 || say "power menu=failed"
 sleep 6
@@ -142,11 +157,11 @@ prepare_step() {  # prepare_step VERSION: the next start updates to it
         label system_conf_t "$mnt/etc/yum.repos.d/mcos-test.repo"
     fi
     if [[ ${MCOS_CURRENT:-} ]]; then  # (written into the files there, which keeps their SELinux labels)
-        (cd "$(dirname "$0")/../root" && find usr -type f -print0) | while IFS= read -r -d '' f; do
+        (cd "$(dirname "$0")/../root" && find usr etc/xdg/autostart -type f -print0) | while IFS= read -r -d '' f; do
             new=0; sudo test -e "$mnt/$f" || new=1
             sudo mkdir -p "$(dirname "$mnt/$f")"
             sudo cp "$(dirname "$0")/../root/$f" "$mnt/$f"
-            (( ! new )) || label "$([[ $f == */bin/* || $f == */libexec/* ]] && echo bin_t || echo usr_t)" "$mnt/$f"
+            (( ! new )) || label "$([[ $f == */bin/* || $f == */libexec/* ]] && echo bin_t || { [[ $f == etc/* ]] && echo etc_t || echo usr_t; })" "$mnt/$f"
         done
     fi
     # the released MC-OS programs would replace the ones being tested
@@ -176,7 +191,7 @@ has() { plain "$1" >/dev/null; grep -a -q -E "$2" "$work/plain"; }  # (no pipe: 
 # start NAME WAIT-FOR SECONDS: starts the computer, unlocks it every time it asks, until the
 # messages have WAIT-FOR ("off": until it turns itself off), then pulls the plug
 start() {
-    local pressed='' name=$1 want=$2 limit=$(($3 * slow)) t=0 unlocks=0 asks sock=$work/$1.sock pid rc=1
+    local pressed='' killed='' name=$1 want=$2 limit=$(($3 * slow)) t=0 unlocks=0 asks sock=$work/$1.sock pid rc=1
     sudo "${machine[@]}" -drive if=pflash,format=raw,file="$disk/vars.fd" \
         -drive file="$disk/disk.qcow2",if=virtio,format=qcow2 -nic user,model=virtio-net-pci \
         -serial "file:$out/$name.log" -qmp "unix:$sock,server,nowait" -pidfile "$work/$name.pid" &
@@ -187,6 +202,9 @@ start() {
         # (it asks again when it restarted by itself)
         asks=$(plain "$name" | grep -a -c -E "$asking" || true)
         if (( asks > unlocks )); then sleep $((asking_wait * slow)); type_password "$sock"; unlocks=$asks; fi
+        if [[ ! $killed ]] && has "$name" 'MCOS-TEST: press Alt\+F4'; then
+            shot "$sock" "$name-alt-f4"; qmp "$sock" "$(key alt-f4)"; killed=1
+        fi
         # Shut down has the focus: two to the right is "Update and restart"
         if [[ ! ${pressed:-} ]] && has "$name" 'MCOS-TEST: power menu open'; then
             shot "$sock" "$name-power-menu"
@@ -204,7 +222,7 @@ start() {
     if (( rc )); then
         echo "::error::$name: didn't get to \"$want\""
         echo "--- MC-OS Update's own lines"
-        plain "$name" | grep -a -E 'mcos-update|python3\[|pkexec|polkit|dnf5?\[|avc:|denied' | tail -n 120 | cut -c1-250
+        plain "$name" | grep -a -E 'mcos-test|ordering cycle|deleted to break|mcos-update|python3\[|pkexec|polkit|dnf5?\[|avc:|denied' | tail -n 120 | cut -c1-250
         echo "--- last lines"
         plain "$name" | tail -n 25 | cut -c1-250
         exit 1
@@ -220,6 +238,8 @@ has update 'MCOS-TEST: power button: primaryActions=3 systemFavorites=shutdown' 
     ! has update 'MCOS-TEST: erase=(home|Trash|not .*)|MCOS-TEST: erase=no (path|TRIM)' || { echo "::error::deleted files aren't overwritten"; exit 1; }
 [[ ${MCOS_CURRENT:-} ]] || has update 'browser: mcbrowser.desktop video: .*(vlc|VLC)' || { echo "::error::MC-Browser or VLC isn't the default"; exit 1; }
 has update 'MCOS-TEST: x11=ok' || { echo "::error::programs made for X11 don't start"; exit 1; }
+! has update 'MCOS-TEST: (owners=|cycle=)' || { echo "::error::system folders with the wrong owner, or services that wait for each other"; exit 1; }
+has update 'MCOS-TEST: alt\+f4=killed' && ! has update 'alt\+f4=ended the desktop' || { echo "::error::Alt+F4 doesn't kill the program in front"; exit 1; }
 expect update 'version=2 desktop=yes try=off back=no'
 if [[ $system == debian ]]; then
     has update 'MCOS-TEST: kernel=ok' || { echo "::error::a kernel couldn't be installed"; exit 1; }

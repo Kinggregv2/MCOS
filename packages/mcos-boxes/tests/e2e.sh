@@ -100,8 +100,8 @@ check "the user's files are still there" inside bank 'grep -qx secret-file /home
 check "throwaway browser" $B throwaway
 sleep 20; shot 3-throwaway
 refuse "the browser has its own window too" inside throwaway-1 'pgrep -x Xwayland'
-check "the browser runs in it" inside throwaway-1 'pgrep -f /opt/mcbrowser'
-inside throwaway-1 'pkill -f opt/mcbrowse[r]'; sleep 25
+check "the browser runs in it" inside throwaway-1 'pgrep -x mcbrowser'
+inside throwaway-1 'pkill -x mcbrowser'; sleep 25
 refuse "closing it deletes everything in it" test -e /var/lib/mcos-boxes/boxes/throwaway-1
 check "Tor box is made" $B create Private purple tor
 check "Tor box starts" $B start private

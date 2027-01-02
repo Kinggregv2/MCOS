@@ -28,6 +28,17 @@ flathub() {
 
 flatpak_install() { retry flathub && retry flatpak install -y --noninteractive --system flathub "$@"; }
 
+# Debian doesn't have Discord: its own .deb, which MC-OS Update then keeps up to date
+discord_deb() {
+    local dir rc
+    dir=$(mktemp -d /var/tmp/mcos-discord.XXXXXX) && chmod 755 "$dir" || return 1
+    curl -fL --retry 3 -sS -o "$dir/discord.deb" "https://discord.com/api/download?platform=linux&format=deb" &&
+        [[ $(base_file_name "$dir/discord.deb") == discord ]] && base_refresh && base_install_files "$dir/discord.deb"
+    rc=$?
+    rm -rf "${dir:?}"
+    return $rc
+}
+
 user_lang=""
 [[ ${1:-} == install ]] || { echo "usage: $0 install [--lang LANG] APP..." >&2; exit 2; }
 shift
@@ -71,7 +82,7 @@ for app in "$@"; do
             retry base_install gimp ;;
         discord)
             stage "Installing Discord…"
-            retry base_install discord ;;
+            if [[ $BASE_KIND == deb ]]; then retry discord_deb; else retry base_install discord; fi ;;
         artcraft)
             stage "Installing the ArtCraft launcher…"
             retry base_install_files /usr/share/mcos/packages/artcraft-launcher-*.rpm ;;

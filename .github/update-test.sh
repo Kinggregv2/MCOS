@@ -127,6 +127,8 @@ p = sys.argv[1]
 checks = """if [ -e /etc/debian_version ]; then  # can the package manager put a kernel on the separate /boot?
     { ldd /usr/libexec/mcos-sandbox/muvm; ldd /usr/lib/mcos-sandbox/host/*.so*; runuser -u mcos -- /usr/libexec/mcos-sandbox/muvm --help; } >/tmp/muvm.log 2>&1 &&
         ! grep -q 'not found' /tmp/muvm.log && say "sandbox launcher=ok" || { say "sandbox launcher=failed"; sed 's/^/MCOS-LOG: /' /tmp/muvm.log >/dev/console; }
+    { ls /usr/share/alsa/ucm2/ucm.conf /usr/lib/firmware/cirrus /usr/libexec/fwupd/efi/fwupd*.efi.signed && systemctl is-active rtkit-daemon; } >/tmp/hardware.log 2>&1 && say "hardware files=ok" || { say "hardware files=missing"; sed 's/^/MCOS-LOG: /' /tmp/hardware.log | tail -n 20 >/dev/console; }
+    /usr/libexec/mcos-apps-helper install discord >/tmp/discord.log 2>&1 && dpkg -s discord >/dev/null 2>&1 && say "discord=ok" || { say "discord=failed"; tail -n 15 /tmp/discord.log | sed 's/^/MCOS-LOG: /' >/dev/console; }
     { apt-get update; apt-get -y install --reinstall "linux-image-$(uname -r)"; } >/tmp/kernel.log 2>&1 && say "kernel=ok" || { say "kernel=failed"; tail -n 20 /tmp/kernel.log >/dev/console; }
     fi"""
 s = open(p).read().replace("CHECKS", checks)
@@ -243,6 +245,8 @@ has update 'MCOS-TEST: alt\+f4=killed' && ! has update 'alt\+f4=ended the deskto
 expect update 'version=2 desktop=yes try=off back=no'
 if [[ $system == debian ]]; then
     has update 'MCOS-TEST: kernel=ok' || { echo "::error::a kernel couldn't be installed"; exit 1; }
+    has update 'MCOS-TEST: hardware files=ok' || { echo "::error::sound, BIOS update or firmware files are missing"; exit 1; }
+    has update 'MCOS-TEST: discord=ok' || echo "::warning::Discord couldn't be installed from MC-OS Apps (or its site doesn't answer)"
     echo "--- an update that breaks the desktop"
     prepare_step 3
     start broken-update 'Restarting system' 900

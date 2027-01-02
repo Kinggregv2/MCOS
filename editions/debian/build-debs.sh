@@ -37,7 +37,7 @@ Maintainer: MC-OS <mcos@users.noreply.github.com>
 Section: metapackages
 Priority: optional
 Homepage: https://github.com/Kinggregv2/MCOS
-Depends: python3-pyqt6, python3-pil, polkitd, pkexec
+Depends: python3-pyqt6, python3-pil, polkitd, pkexec, rtkit, alsa-ucm-conf, alsa-topology-conf, fwupd-$arch-signed
 Description: MC-OS's own programs and settings
  MC-OS Update, Setup, Sandbox, Apps, Change Password, the sound settings watcher, the
  Minecraft updater, the NVIDIA setup and MC-OS's default settings.

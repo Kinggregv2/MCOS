@@ -66,7 +66,7 @@ plymouth-set-default-theme mcos
 printf 'MC OS \\n \\l\n\n' >/etc/issue; echo 'MC OS' >/etc/issue.net; rm -f /etc/motd
 echo "Pictures named after Debian (mcos-branding put MC OS's logo in them):"
 find /usr/share/icons /usr/share/pixmaps /usr/share/images /usr/share/plymouth /usr/share/wallpapers /usr/share/sddm /usr/share/plasma \
-    /usr/share/desktop-base -iregex '.*\(debian\|swirl\|distributor\|vendor\|ceratopsian\).*' \( -type f -o -type l \) 2>/dev/null | head -n 60
+    /usr/share/desktop-base -iregex '.*\(debian\|swirl\|distributor\|vendor\|ceratopsian\).*' \( -type f -o -type l \) 2>/dev/null || true  # (not all of these folders are there)
 
 . /usr/lib/mcos/new-system.sh
 

@@ -405,8 +405,10 @@ def configure(cfg, esp, boot, main, mapped, luks):
     # --- the account: no name to pick; one password for the drive, the account and root
     pw = cfg["password"]
     groups = "sudo,lpadmin,netdev,plugdev,bluetooth" if BASE == "debian" else "wheel"
-    if secure():
-        groups += ",mcos-boxes"
+    # (Secure MC OS has no printing or networking, but boxes)
+    with open(TARGET + "/etc/group") as f:
+        known = {line.split(":")[0] for line in f}
+    groups = ",".join(g for g in groups.split(",") + ["mcos-boxes"] if g in known)
     run("useradd", "-m", "-s", "/bin/bash", "-G", groups, "-c", USER_NAME, USER, chroot=True)
     # set as a hash: chpasswd goes through PAM's password-quality check, which would refuse
     # simple passwords (or ones containing "mcos"); the person picked theirs, so take it

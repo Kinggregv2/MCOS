@@ -17,7 +17,8 @@ permissions:
 
 concurrency:
   group: build-iso-${{ github.ref }}-${{ inputs.iso_run }}
-  cancel-in-progress: true
+  # (on main a build in progress takes hours and is finished first; the newest merge builds after it)
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # MC OS's own programs get one version for both kinds of computer

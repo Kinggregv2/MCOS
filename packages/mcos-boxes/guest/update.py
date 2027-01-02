@@ -5,14 +5,17 @@ user installed by hand. The agent runs it after Debian's own updates.
 
     update.py [--new]    --new: also when MC-Browser isn't installed (while the image is made)
 """
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 
-RELEASES = "https://github.com/Kinggregv2/MC-Browser/releases"
+REPO = "Kinggregv2/MC-Browser"
+FILE = re.compile(r"/mcbrowser_([0-9][0-9A-Za-z.+~-]*)_amd64\.deb$")
 LANGUAGES = "/usr/lib/mcos-box/mcos-update-languages"
 ENV = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
 
@@ -23,18 +26,32 @@ def installed():
     return r.stdout
 
 
+def page(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "mcos-boxes"}), timeout=60) as r:
+        return r.read(20 << 20).decode()
+
+
 def newest():
-    tag = os.environ.get("MCBROWSER")
-    if not tag:
-        with urllib.request.urlopen(f"{RELEASES}/latest", timeout=60) as r:  # it leads to the newest one's page
-            tag = r.url.rsplit("/", 1)[-1]
-    if not re.fullmatch(r"v[0-9][0-9A-Za-z.+~-]{0,40}", tag):
-        raise RuntimeError("no release of MC-Browser found")
-    return tag[1:]
+    """(version, address) of the newest package for this computer."""
+    if url := os.environ.get("MCBROWSER"):
+        return FILE.search(url)[1], url
+    try:
+        releases = json.loads(page(f"https://api.github.com/repos/{REPO}/releases?per_page=10"))
+        urls = [a["browser_download_url"] for r in releases if not r["draft"] and not r["prerelease"] for a in r["assets"]]
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 429):
+            raise
+        # many others behind the same Tor or VPN address asked as well: the web page has no limit
+        tags = re.findall(r'/releases/tag/([^"/?#]+)"', page(f"https://github.com/{REPO}/releases"))
+        urls = ["https://github.com" + u for tag in dict.fromkeys(tags) for u in re.findall(
+            r'href="(/[^"]+\.deb)"', page(f"https://github.com/{REPO}/releases/expanded_assets/{tag}"))]
+    for url in urls:
+        if m := FILE.search(url):
+            return m[1], url
+    raise RuntimeError("no release of MC-Browser found")
 
 
-def download(version, path):
-    url = f"{RELEASES}/download/v{version}/mcbrowser_{version}_amd64.deb"
+def download(url, path):
     with urllib.request.urlopen(url, timeout=60) as r, open(path, "wb") as f:
         while data := r.read(1 << 20):
             f.write(data)
@@ -44,19 +61,19 @@ def browser(new=False):
     have = installed()
     if not have and not new:
         return  # the user removed it
-    version = newest()
+    version, url = newest()
     if have and subprocess.run(["dpkg", "--compare-versions", version, "gt", have]).returncode:
         return
     with tempfile.TemporaryDirectory() as folder:
         os.chmod(folder, 0o755)
-        download(version, f"{folder}/mcbrowser.deb")
+        download(url, f"{folder}/mcbrowser.deb")
         subprocess.run(["apt-get", "-y", "-q", "-oDPkg::Lock::Timeout=300", "install", f"{folder}/mcbrowser.deb"],
                        env=ENV, check=True, stdin=subprocess.DEVNULL)
 
 
 def main():
     if sys.argv[1:2] == ["download"]:
-        return download(newest(), sys.argv[2])
+        return download(newest()[1], sys.argv[2])
     browser("--new" in sys.argv)
     if os.path.exists(LANGUAGES):
         subprocess.run(["runuser", "-l", "user", "-c", f"/usr/bin/python3 {LANGUAGES} update"], timeout=3600)

@@ -18,7 +18,7 @@ packages="linux-image-amd64 systemd-sysv systemd-timesyncd udev dbus dbus-user-s
  firmware-iwlwifi firmware-realtek firmware-atheros firmware-mediatek firmware-brcm80211 firmware-misc-nonfree"
 python3 guest/update.py download "$work/mcbrowser.deb"
 mmdebstrap --variant=important --include="$(echo $packages | tr ' ' ,)" \
-    --aptopt='APT::Install-Recommends "false"' ${MCOS_APT_CONF:+--aptopt="$MCOS_APT_CONF"} \
+    --aptopt='APT::Install-Recommends "false"' --aptopt='Acquire::Retries "5"' ${MCOS_APT_CONF:+--aptopt="$MCOS_APT_CONF"} \
     --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-include=/usr/share/doc/*/copyright' \
     --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt=force-unsafe-io \
     --customize-hook="copy-in $work/mcbrowser.deb /var/tmp" \

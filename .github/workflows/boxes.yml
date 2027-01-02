@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write # publishing the packages as a release
+  actions: write # starting the Secure MC OS ISO with them
 
 concurrency:
   group: boxes-${{ github.ref }}
@@ -109,6 +110,7 @@ jobs:
           gh release view "$v" >/dev/null 2>&1 && { echo "$v is already out"; exit 0; }
           gh release create "$v" out/*.deb --latest=false --title "MC-OS Boxes $(cat packages/mcos-boxes/VERSION)" \
             --notes "For Debian 13. Download all .deb files into one folder, then: sudo apt install ./mcos-boxes*.deb. It updates itself after that."
+          gh workflow run build-secure.yml --ref main  # an ISO with the new boxes
           # the weekly ones are big: only the newest three stay
           gh release list --limit 200 --json tagName -q '.[].tagName' | { grep -E '^boxes-.*-[0-9]{8}$' || true; } | sort -t- -k3 -r | tail -n +4 |
             while read -r old; do gh release delete "$old" --yes --cleanup-tag; done

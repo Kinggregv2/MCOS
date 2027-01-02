@@ -26,6 +26,7 @@ pkill -f mcos-boxes-sound/AudioNodes; sleep 2
 av work mcbrowser; check "when it ends, the box hears and sees nothing again" python3 -c "$none"
 check "MC-Browser opens links" inside work 'runuser -u user -- env XDG_CURRENT_DESKTOP=GTK xdg-mime query default x-scheme-handler/https | grep -x mcbrowser.desktop'
 
+check "programming languages installed by hand are looked for" inside work 'runuser -l user -c "python3 /usr/lib/mcos-box/mcos-update-languages count" | grep -xE "[0-9]+"'
 t=$SECONDS; check "a box updates itself" python3 -c '
 import sys; sys.path.insert(0, "/usr/lib/mcos-boxes"); import service
 service.with_packages("work", {"do": "update", "quiet": True}, print)'; echo "      took $((SECONDS - t)) s"

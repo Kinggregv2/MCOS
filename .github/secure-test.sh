@@ -40,6 +40,9 @@ windows() { user gdbus call --session --dest org.kde.KWin --object-path /Windows
 window_of() { windows "$1" | tee /tmp/w | grep -i "$1"; }
 t=$SECONDS; check "its window is on the desktop" wait_for 180 window_of galculator; echo "MCOS-TEST: took $((SECONDS - t)) s: $(cut -c1-300 /tmp/w)"
 sleep 10; echo "MCOS-TEST: PICTURE box-window"; sleep 15
+gone() { ! window_of galculator >/dev/null; }
+echo "MCOS-TEST: PICTURE alt-f4"; check "Alt+F4 closes the program" wait_for 30 gone
+check "and the box goes on" timeout 60 mcos-boxes apps personal
 check "updates are counted for MC-OS Update" wait_for 420 test -s /run/mcos-boxes/updates
 echo "MCOS-TEST: $(cat /run/mcos-boxes/updates) updates; time zone $(readlink /etc/localtime)"
 check "memory" free -m; sed 's/^/MCOS-TEST: /' /tmp/c
@@ -86,7 +89,7 @@ while kill -0 $qpid 2>/dev/null; do
         for c in m c o s minus t e s t ret; do echo "{\"execute\":\"human-monitor-command\",\"arguments\":{\"command-line\":\"sendkey $c\"}}"; done | qmp
     fi
     for p in $(grep -a -oE 'MCOS-TEST: PICTURE [a-z-]+' "$work/plain" | awk '{print $3}'); do
-        [[ " $shown " == *" $p "* ]] || { shown+=" $p"; shot "$p"; }
+        [[ " $shown " == *" $p "* ]] || { shown+=" $p"; shot "$p"; [[ $p != alt-f4 ]] || echo '{"execute":"human-monitor-command","arguments":{"command-line":"sendkey alt-f4"}}' | qmp; }
     done
     (( t < 2400 * slow )) || { shot too-long; echo "::error::It didn't finish"; sudo kill "$(sudo cat "$work/qemu.pid")"; break; }
 done

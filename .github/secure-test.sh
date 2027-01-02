@@ -33,13 +33,16 @@ check "a box starts" user mcos-boxes start personal
 check "the system gets its updates through the internet box" sh -c 'for i in $(seq 20); do timeout 300 apt-get -oAPT::Update::Error-Mode=any update && exit 0; sleep 10; done; exit 1'
 check "install a program in the box" timeout 900 mcos-boxes install personal galculator
 app=$(mcos-boxes apps personal | awk '/galculator/ {print $1; exit}')
-check "it's in the menu" sh -c 'grep -l -r galculator /home/mcos/.local/share/applications'
-user mcos-boxes launch personal "$app" &
-check "its window opens" wait_for 60 sh -c "pgrep -af wlfilter | grep -q personal"
+check "MC-OS Boxes runs in the desktop" wait_for 60 pgrep -f mcos-boxes/session.py
+check "it's in the menu" wait_for 60 sh -c 'grep -l -r galculator /home/mcos/.local/share/applications'
+user mcos-boxes launch personal "$app" >/tmp/launch 2>&1 &
+check "its window opens" wait_for 60 sh -c "pgrep -af 'w[l]filter.py' | grep -q personal"
 sleep 10; echo "MCOS-TEST: PICTURE box-window"; sleep 15
 check "updates are counted for MC-OS Update" wait_for 420 test -s /run/mcos-boxes/updates
 echo "MCOS-TEST: $(cat /run/mcos-boxes/updates) updates; time zone $(readlink /etc/localtime)"
 check "memory" free -m; sed 's/^/MCOS-TEST: /' /tmp/c
+{ echo "launch: $app"; cat /tmp/launch; ps -eo pid,user,etimes,args | grep -i "mcos-box\|plasma\|kwin" | grep -v grep; ls /home/mcos/.local/share/applications
+  user systemctl --user --failed --no-pager --no-legend; user journalctl --user -b --no-pager | grep -i "box\|python\|trace\|error" | tail -n 50; } 2>&1 | cut -c1-250 | sed 's/^/MCOS-LOG: /'
 journalctl -b -u mcos-boxes --no-pager | tail -n 30 | cut -c1-250 | sed 's/^/MCOS-LOG: /'
 echo "MCOS-TEST: ALL-DONE"; sync; systemctl poweroff
 S
@@ -88,7 +91,7 @@ done
 sudo chown "$USER" "$log" "$report"
 grep -a -q ALL-DONE "$report" || { echo "--- the end of its start"; tail -n 60 "$log" | cut -c1-300; }
 tr -d '\r' <"$report" | grep -a -oE 'MCOS-(TEST|LOG): .*' | cut -c1-420 || true
-for p in "$out"/{first-start,box-window,too-long}.png; do
+for p in "$out"/{desktop,first-start,box-window,too-long}.png; do
     [[ ! -e $p ]] || { convert "$p" -quality 55 "$work/p.jpg"; echo "PICTURE $(basename "$p") $(base64 -w0 "$work/p.jpg")"; }
 done
 grep -a -q 'MCOS-TEST: ALL-DONE' "$report" && ! grep -a -q 'MCOS-TEST: FAIL' "$report"

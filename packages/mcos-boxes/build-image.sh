@@ -17,13 +17,18 @@ packages="linux-image-amd64 systemd-sysv systemd-timesyncd udev dbus dbus-user-s
  network-manager wpasupplicant wireless-regdb nftables dnsmasq tor wireguard-tools
  firmware-iwlwifi firmware-realtek firmware-atheros firmware-mediatek firmware-brcm80211 firmware-misc-nonfree"
 python3 guest/update.py download "$work/mcbrowser.deb"
-mmdebstrap --variant=important --include="$(echo $packages | tr ' ' ,)" \
-    --aptopt='APT::Install-Recommends "false"' ${MCOS_APT_CONF:+--aptopt="$MCOS_APT_CONF"} \
-    --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-include=/usr/share/doc/*/copyright' \
-    --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt=force-unsafe-io \
-    --customize-hook="copy-in $work/mcbrowser.deb /var/tmp" \
-    --customize-hook='chroot "$1" sh -c "apt-get install -y /var/tmp/mcbrowser.deb && rm /var/tmp/mcbrowser.deb"' \
-    trixie "$work/system" guest/root/etc/apt/sources.list.d/debian.sources
+# (Debian's servers sometimes hang up in the middle of 600 files, and apt doesn't try those again)
+for try in 1 2 3; do
+    rm -rf "$work/system"
+    mmdebstrap --variant=important --include="$(echo $packages | tr ' ' ,)" \
+        --aptopt='APT::Install-Recommends "false"' --aptopt='Acquire::Retries "5"' --aptopt='Acquire::https::Pipeline-Depth "0"' ${MCOS_APT_CONF:+--aptopt="$MCOS_APT_CONF"} \
+        --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-include=/usr/share/doc/*/copyright' \
+        --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt=force-unsafe-io \
+        --customize-hook="copy-in $work/mcbrowser.deb /var/tmp" \
+        --customize-hook='chroot "$1" sh -c "apt-get install -y /var/tmp/mcbrowser.deb && rm /var/tmp/mcbrowser.deb"' \
+        trixie "$work/system" guest/root/etc/apt/sources.list.d/debian.sources && break
+    [ $try != 3 ]; sleep 20
+done
 s=$work/system
 rm -f "$s/etc/apt/sources.list" "$s"/etc/apt/sources.list.d/0000*
 cp -a --no-preserve=ownership guest/root/. "$s/"

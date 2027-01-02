@@ -31,7 +31,7 @@ if [[ $stage != iso ]]; then
         NF && (!$2 || $2 == "[" a "]") { gsub("@ARCH@", a, $1); print $1 }' "$without" - | paste -sd,)
     # Debian's packages; the pins and sources are there from the start, so backports' kernel is used
     mmdebstrap --variant=important --architectures="$arch" --include="$packages" \
-        --aptopt='APT::Install-Recommends "false"' \
+        --aptopt='APT::Install-Recommends "false"' --aptopt='Acquire::Retries "5"' \
         ${MCOS_APT_CONF:+--aptopt="$MCOS_APT_CONF"} \
         --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-include=/usr/share/doc/*/copyright' \
         --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt=force-unsafe-io \

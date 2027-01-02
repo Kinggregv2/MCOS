@@ -12,7 +12,14 @@ import subprocess
 from urllib.parse import urljoin, urlsplit
 
 RELEASES = "https://api.github.com/repos/Kinggregv2/MCOS/releases?per_page=40"
+PAGES = "https://github.com/Kinggregv2/MCOS/releases"
 FILE = re.compile(r"(mcos-boxes[a-z-]*)_([0-9][0-9A-Za-z.+~]*)_amd64\.deb")
+
+
+class Refused(OSError):
+    def __init__(self, text, status):
+        super().__init__(text)
+        self.status = status
 
 
 def get(url, dial, tries=5):
@@ -33,7 +40,7 @@ def get(url, dial, tries=5):
             link.close()
             continue
         if answer.status != 200:
-            raise OSError(f"{parts.hostname} answered {answer.status}")
+            raise Refused(f"{parts.hostname} answered {answer.status}", answer.status)
         return answer
     raise OSError("too many redirects")
 
@@ -71,9 +78,31 @@ def newest(releases):
     return {}
 
 
+def releases(dial):
+    """Newest first, in the shape of GitHub's API."""
+    try:
+        return json.loads(get(RELEASES, dial).read(20 << 20))
+    except Refused as e:
+        if e.status not in (403, 429):
+            raise
+    # many others behind the same VPN or Tor address asked as well: the web pages have no such limit
+    def page(url):
+        return get(url, dial).read(20 << 20).decode()
+    tags = list(dict.fromkeys(re.findall(r'/releases/tag/(boxes-[0-9][^"/?#]*)"', page(PAGES + "?q=boxes&expanded=true"))))
+    found = []
+    for i, tag in enumerate(tags[:3]):
+        assets = []
+        for row in page(f"{PAGES}/expanded_assets/{tag}").split("<li")[1:]:
+            file, digest = re.search(r'href="(/[^"]+/([^"/]+\.deb))"', row), re.search(r"sha256:[0-9a-f]{64}", row)
+            if file:
+                assets.append({"name": file[2], "browser_download_url": urljoin(PAGES, file[1]), "digest": digest and digest[0]})
+        found.append({"tag_name": tag, "published_at": str(9 - i), "assets": assets})
+    return found
+
+
 def check(dial, folder):
     """Downloads what's newer than what's installed. Returns the files."""
-    found = newest(json.loads(get(RELEASES, dial).read(20 << 20)))
+    found = newest(releases(dial))
     todo = [(p, v, a) for p, (v, a) in found.items() if newer(v, version(p))]
     shutil.rmtree(folder, ignore_errors=True)
     if not todo:
